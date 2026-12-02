@@ -10,11 +10,30 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const { Pool } = pg;
 
-const buildPoolConfig = () => {
-  if (process.env.DATABASE_URL) {
-    const isLocal = process.env.DATABASE_URL.includes('localhost') || process.env.DATABASE_URL.includes('127.0.0.1');
+const cleanConnectionString = (raw, envKey) => {
+  if (!raw || typeof raw !== 'string') return '';
+  let cleaned = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (envKey && cleaned.startsWith(`${envKey}=`)) {
+    cleaned = cleaned.slice(envKey.length + 1).trim().replace(/^['"]+|['"]+$/g, '').trim();
+  }
+  return cleaned;
+};
+
+export const buildPoolConfig = () => {
+  const neonUrl = cleanConnectionString(process.env.NEON_DATABASE_URL, 'NEON_DATABASE_URL');
+  if (neonUrl) {
+    const isLocal = neonUrl.includes('localhost') || neonUrl.includes('127.0.0.1');
     return {
-      connectionString: process.env.DATABASE_URL,
+      connectionString: neonUrl,
+      ssl: isLocal ? false : { rejectUnauthorized: false }
+    };
+  }
+
+  const dbUrl = cleanConnectionString(process.env.DATABASE_URL, 'DATABASE_URL');
+  if (dbUrl) {
+    const isLocal = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1');
+    return {
+      connectionString: dbUrl,
       ssl: isLocal ? false : { rejectUnauthorized: false }
     };
   }
