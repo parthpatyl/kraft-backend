@@ -927,7 +927,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
         [
           newClientId, name, email, phone || '',
           'Active', 'Silver', 0, 1,
-          '/assets/default-avatar.png',
+          '/assets/default-avatar.webp',
           JSON.stringify({ airline: 'Standard Carrier', seat: 'Window', room: 'Standard King', dietary: 'None' }),
           JSON.stringify({ number: 'Pending', expires: 'Pending', status: 'Valid' }),
           JSON.stringify({ country: 'Pending', expires: 'Pending', class: 'Tourist' }),

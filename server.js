@@ -139,35 +139,7 @@ app.use('/api', apiLimiter);
 
 app.use(express.json());
 
-// Serve uploaded assets with automatic PostgreSQL database recovery for ephemeral hosting (e.g. Render)
-app.use('/assets', async (req, res, next) => {
-  const filename = path.basename(req.path);
-  const filePath = path.join(__dirname, 'assets', filename);
-  if (fs.existsSync(filePath)) {
-    return next();
-  }
-  try {
-    const assetRes = await query('SELECT mime_type, data FROM uploaded_assets WHERE filename = $1', [filename]);
-    if (assetRes.rows && assetRes.rows.length > 0) {
-      const { mime_type, data } = assetRes.rows[0];
-      try {
-        const assetsDir = path.join(__dirname, 'assets');
-        if (!fs.existsSync(assetsDir)) fs.mkdirSync(assetsDir, { recursive: true });
-        fs.writeFileSync(filePath, data);
-      } catch (cacheErr) {
-        // Fall back to direct stream if disk write fails
-      }
-      res.setHeader('Content-Type', mime_type);
-      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-      return res.send(data);
-    }
-  } catch (dbErr) {
-    // Ignore and proceed to static handler (which will 404 cleanly)
-  }
-  next();
-});
-
-// Serve uploaded assets statically with strong browser caching headers for high performance
+// Serve any local static assets (Neon PostgreSQL is never used for binary image storage/delivery)
 app.use('/assets', express.static(path.join(__dirname, 'assets'), {
   maxAge: '7d',
   immutable: true,

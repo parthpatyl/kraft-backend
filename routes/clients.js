@@ -127,7 +127,7 @@ router.post('/', requirePermission('write:clients.profile'), async (req, res, ne
       tier || 'Silver',
       historicalLtv || 0,
       historicalBookingsCount || 0,
-      avatar || '/assets/default-avatar.png',
+      avatar || '/assets/default-avatar.webp',
       JSON.stringify(preferences || { airline: 'Standard Carrier', seat: 'Window', room: 'Standard King', dietary: 'None' }),
       JSON.stringify(passport || { number: 'Pending', expires: 'Pending', status: 'Valid' }),
       JSON.stringify(visa || { country: 'Pending', expires: 'Pending', class: 'Tourist' }),
