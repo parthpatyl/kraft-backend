@@ -1,4 +1,6 @@
 import pg from 'pg';
+import { Pool as NeonPool, neonConfig } from '@neondatabase/serverless';
+import ws from 'ws';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -8,17 +10,18 @@ const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
-const { Pool } = pg;
+const { Pool: PgPool } = pg;
 
 const cleanEnv = (val) => (typeof val === 'string' ? val.trim().replace(/^['"]+|['"]+$/g, '') : '');
 
 export const formatPgError = (err) => {
   if (!err) return 'Unknown error';
   if (err.message) return err.message;
+  if (err.error?.message) return err.error.message;
   if (Array.isArray(err.errors) && err.errors.length > 0) {
     return err.errors.map(e => e.message || e.code).filter(Boolean).join('; ');
   }
-  return err.code || err.name || 'Unknown error';
+  return err.code || err.type || err.name || 'Unknown error';
 };
 
 const buildPoolConfig = () => {
@@ -50,7 +53,24 @@ const buildPoolConfig = () => {
   };
 };
 
-const pool = new Pool(buildPoolConfig());
+const createPool = () => {
+  const dbUrl = cleanEnv(process.env.DATABASE_URL);
+  const wsFlag = cleanEnv(process.env.USE_NEON_WEBSOCKET);
+  const useNeonWs = wsFlag !== 'false' && (wsFlag === 'true' || dbUrl.includes('neon.tech'));
+
+  if (useNeonWs && dbUrl) {
+    neonConfig.webSocketConstructor = ws;
+    console.log('[DB] Using @neondatabase/serverless WebSocket Pool (port 443)');
+    return new NeonPool({ connectionString: dbUrl });
+  }
+
+  return new PgPool(buildPoolConfig());
+};
+
+const pool = createPool();
+pool.on('error', (err) => {
+  console.error('[DB] Unexpected pool error:', formatPgError(err));
+});
 
 export const query = (text, params) => pool.query(text, params);
 export const getClient = () => pool.connect();
