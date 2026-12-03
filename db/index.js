@@ -10,23 +10,36 @@ dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const { Pool } = pg;
 
+const cleanEnv = (val) => (typeof val === 'string' ? val.trim().replace(/^['"]+|['"]+$/g, '') : '');
+
+export const formatPgError = (err) => {
+  if (!err) return 'Unknown error';
+  if (err.message) return err.message;
+  if (Array.isArray(err.errors) && err.errors.length > 0) {
+    return err.errors.map(e => e.message || e.code).filter(Boolean).join('; ');
+  }
+  return err.code || err.name || 'Unknown error';
+};
+
 const buildPoolConfig = () => {
-  if (process.env.DATABASE_URL) {
-    const isLocal = process.env.DATABASE_URL.includes('localhost') || process.env.DATABASE_URL.includes('127.0.0.1');
+  const dbUrl = cleanEnv(process.env.DATABASE_URL);
+  if (dbUrl) {
+    const isLocal = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1');
     return {
-      connectionString: process.env.DATABASE_URL,
+      connectionString: dbUrl,
       ssl: isLocal ? false : { rejectUnauthorized: false }
     };
   }
 
-  if (process.env.DB_HOST) {
-    const isLocal = process.env.DB_HOST === 'localhost' || process.env.DB_HOST === '127.0.0.1';
+  const dbHost = cleanEnv(process.env.DB_HOST);
+  if (dbHost) {
+    const isLocal = dbHost === 'localhost' || dbHost === '127.0.0.1';
     return {
-      host: process.env.DB_HOST,
+      host: dbHost,
       port: process.env.DB_PORT ? Number(process.env.DB_PORT) : 5432,
-      database: process.env.DB_NAME || 'kraft_your_trip',
-      user: process.env.DB_USER || 'postgres',
-      password: process.env.DB_PASSWORD ? String(process.env.DB_PASSWORD) : undefined,
+      database: cleanEnv(process.env.DB_NAME) || 'kraft_your_trip',
+      user: cleanEnv(process.env.DB_USER) || 'postgres',
+      password: process.env.DB_PASSWORD ? cleanEnv(String(process.env.DB_PASSWORD)) : undefined,
       ssl: isLocal ? false : { rejectUnauthorized: false }
     };
   }
@@ -53,14 +66,40 @@ export const migrationsReady = (async () => {
       await fn();
     } catch (err) {
       if (err.code === '42P01') return; // table doesn't exist yet
-      console.error(`[DB] Migration failed: ${label} — ${err.message}`);
+      console.error(`[DB] Migration failed: ${label} — ${formatPgError(err)}`);
       ok = false;
     }
   };
 
   // 1. Ensure core tables exist first
-  await migrate('create tables: packages, testimonials, group_departures, corporate', async () => {
+  await migrate('create tables: packages, clients, bookings, settings, testimonials, group_departures, corporate', async () => {
     await pool.query(`
+      CREATE TABLE IF NOT EXISTS clients (
+        id VARCHAR(50) PRIMARY KEY,
+        name VARCHAR(255) NOT NULL,
+        email VARCHAR(255) UNIQUE NOT NULL,
+        phone VARCHAR(50),
+        status VARCHAR(50) DEFAULT 'Active',
+        tier VARCHAR(50) DEFAULT 'Silver',
+        historical_ltv NUMERIC DEFAULT 0,
+        historical_bookings_count INTEGER DEFAULT 0,
+        avatar TEXT,
+        preferences JSONB,
+        passport JSONB,
+        visa JSONB,
+        emergency_contact JSONB,
+        wallet_balance NUMERIC(12,2) DEFAULT 0,
+        notes TEXT,
+        last_contact VARCHAR(50),
+        logs JSONB,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key VARCHAR(50) PRIMARY KEY,
+        value JSONB NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS packages (
         id VARCHAR(50) PRIMARY KEY,
         name VARCHAR(255) NOT NULL,
@@ -165,6 +204,33 @@ export const migrationsReady = (async () => {
         industry VARCHAR(255),
         display_order INTEGER DEFAULT 0,
         is_active BOOLEAN DEFAULT true
+      );
+
+      CREATE TABLE IF NOT EXISTS bookings (
+        id VARCHAR(50) PRIMARY KEY,
+        client_name VARCHAR(255) NOT NULL,
+        client_id VARCHAR(50) REFERENCES clients(id) ON DELETE SET NULL,
+        package_name VARCHAR(255) NOT NULL,
+        package_id VARCHAR(50) REFERENCES packages(id) ON DELETE SET NULL,
+        departure_id INTEGER REFERENCES group_departures(id) ON DELETE SET NULL,
+        amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+        tax_amount NUMERIC(10,2) DEFAULT 0,
+        net_amount NUMERIC(12,2),
+        discount_type VARCHAR(10),
+        discount_value NUMERIC(10,2),
+        departure_date DATE NOT NULL,
+        status VARCHAR(50) DEFAULT 'Pending',
+        agent VARCHAR(100),
+        guests INTEGER DEFAULT 1,
+        group_members JSONB DEFAULT '[]'::jsonb,
+        notes TEXT,
+        start_date DATE,
+        end_date DATE,
+        progress JSONB DEFAULT '{"quoteSent": true, "depositPaid": false, "flightsConfirmed": false, "finalPayment": false}'::jsonb,
+        cancellation_reason TEXT,
+        lead_source VARCHAR(100),
+        referral_name VARCHAR(255),
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
   });

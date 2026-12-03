@@ -4,7 +4,17 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { query } from './db/index.js';
+import { query, formatPgError } from './db/index.js';
+
+const getPgErrorMessage = (err) => {
+  if (typeof formatPgError === 'function') return formatPgError(err);
+  if (!err) return 'Unknown error';
+  if (err.message) return err.message;
+  if (Array.isArray(err.errors) && err.errors.length > 0) {
+    return err.errors.map((e) => e.message || e.code).filter(Boolean).join('; ');
+  }
+  return err.code || err.name || 'Unknown error';
+};
 
 import requireAuth from './middleware/requireAuth.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
@@ -199,14 +209,22 @@ app.get('/enquiries/:id', (req, res) => {
   res.redirect(`${adminUrl}/enquiries/${safeId}`);
 });
 
-// Health check with SMTP and Redis status
+// Health check with DB, SMTP and Redis status
 const healthCheckHandler = async (req, res) => {
   const start = Date.now();
   const HEALTH_TIMEOUT_MS = parseInt(process.env.HEALTH_CHECK_TIMEOUT_MS, 10) || 5000;
   const SMTP_TIMEOUT_MS = parseInt(process.env.SMTP_HEALTH_CHECK_TIMEOUT_MS, 10) || 2500;
+  const DB_TIMEOUT_MS = parseInt(process.env.DB_HEALTH_CHECK_TIMEOUT_MS, 10) || 1500;
 
   try {
-    const [smtpOk, queueStats] = await Promise.all([
+    const [dbStatus, smtpOk, queueStats] = await Promise.all([
+      withTimeout(query('SELECT 1'), DB_TIMEOUT_MS, 'DB check')
+        .then(() => ({ connected: true }))
+        .catch((err) => ({
+          connected: false,
+          code: err?.code || null,
+          error: getPgErrorMessage(err),
+        })),
       withTimeout(verifyConnection(), SMTP_TIMEOUT_MS, 'SMTP verification')
         .then((ok) => ok)
         .catch(() => false),
@@ -227,6 +245,7 @@ const healthCheckHandler = async (req, res) => {
         status: 'degraded',
         message: 'Health check exceeded timeout',
         duration_ms: duration,
+        db: dbStatus,
         smtp: smtpOk ? 'connected' : 'not_configured',
         emailQueue: queueStats,
         timestamp: new Date(),
@@ -236,6 +255,7 @@ const healthCheckHandler = async (req, res) => {
     res.json({
       status: 'OK',
       duration_ms: duration,
+      db: dbStatus,
       smtpConnected: smtpOk,
       smtp: smtpOk ? 'connected' : 'not_configured',
       emailQueue: queueStats,
@@ -270,7 +290,7 @@ app.use((err, req, res, next) => {
   if (res.headersSent) {
     return next(err);
   }
-  logger.error('API Error', { error: err.message, stack: err.stack, method: req.method, url: req.url });
+  logger.error('API Error', { error: getPgErrorMessage(err), code: err.code, stack: err.stack, method: req.method, url: req.url });
   const status = err.status || (err.message === 'Not allowed by CORS' ? 403 : 500);
   const isProduction = process.env.NODE_ENV === 'production';
   const message = (isProduction && status === 500)
