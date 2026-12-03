@@ -168,7 +168,7 @@ CREATE TABLE IF NOT EXISTS approvals (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX idx_approvals_status ON approvals(status) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_approvals_status ON approvals(status) WHERE status = 'pending';
 
 -- Corporate / MICE Tours
 CREATE TABLE IF NOT EXISTS corporate_packages (
