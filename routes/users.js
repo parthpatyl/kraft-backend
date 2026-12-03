@@ -11,7 +11,7 @@ import {
   revokeAllUserSessions,
   validatePasswordPolicy,
 } from '../src/utils/authSession.js';
-import { getAdminBaseUrl } from '../src/utils/authEmails.js';
+import { getAdminBaseUrl, sendAccountActivatedEmail } from '../src/utils/authEmails.js';
 
 const router = Router();
 
@@ -175,6 +175,46 @@ router.post('/:id(\\d+)/resend-invite', requirePermission('manage:users'), async
       inviteSent,
       ...(inviteSent ? {} : { inviteUrl, emailError }),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/users/:id/approve — approve a self-registered account and notify the user
+router.post('/:id(\\d+)/approve', requirePermission('manage:users'), async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { role } = req.body || {};
+    if (role !== undefined && !VALID_ROLES.includes(role)) {
+      return res.status(400).json({ error: `Role must be one of: ${VALID_ROLES.join(', ')}` });
+    }
+
+    const currentRes = await query('SELECT * FROM users WHERE id = $1', [id]);
+    const current = currentRes.rows[0];
+    if (!current) return res.status(404).json({ error: 'User not found' });
+
+    if (current.status === 'active' && current.is_active !== false) {
+      return res.status(400).json({ error: 'User account is already active.' });
+    }
+
+    const nextRole = role || current.role || 'sales';
+    const updated = await query(
+      `UPDATE users
+       SET status = 'active', is_active = TRUE, role = $1
+       WHERE id = $2
+       RETURNING id, name, email, role, avatar_url, is_active, status, auth_provider, invited_at, last_active_at, created_at`,
+      [nextRole, id]
+    );
+
+    const approvedUser = updated.rows[0];
+    sendAccountActivatedEmail({
+      name: approvedUser.name,
+      email: approvedUser.email,
+      role: approvedUser.role,
+      method: 'Admin Approval',
+    }).catch(() => {});
+
+    res.json({ ...approvedUser, active_sessions: 0 });
   } catch (err) {
     next(err);
   }

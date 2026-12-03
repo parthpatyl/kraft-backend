@@ -39,7 +39,7 @@ import specialityCategoriesRouter from './routes/specialityCategories.js';
 import navigationRouter from './routes/navigation.js';
 import enquiryRouter from './src/routes/enquiry.routes.js';
 import logger from './src/utils/logger.js';
-import { verifyConnection, createTransporter } from './src/services/emailService.js';
+import { verifyConnection, verifyConnectionDetailed, createTransporter } from './src/services/emailService.js';
 import { getQueueStats } from './src/services/emailQueue.js';
 import withTimeout from './src/utils/withTimeout.js';
 
@@ -217,7 +217,7 @@ const healthCheckHandler = async (req, res) => {
   const DB_TIMEOUT_MS = parseInt(process.env.DB_HEALTH_CHECK_TIMEOUT_MS, 10) || 1500;
 
   try {
-    const [dbStatus, smtpOk, queueStats] = await Promise.all([
+    const [dbStatus, smtpResult, queueStats] = await Promise.all([
       withTimeout(query('SELECT 1'), DB_TIMEOUT_MS, 'DB check')
         .then(() => ({ connected: true }))
         .catch((err) => ({
@@ -225,9 +225,9 @@ const healthCheckHandler = async (req, res) => {
           code: err?.code || null,
           error: getPgErrorMessage(err),
         })),
-      withTimeout(verifyConnection(), SMTP_TIMEOUT_MS, 'SMTP verification')
-        .then((ok) => ok)
-        .catch(() => false),
+      withTimeout(verifyConnectionDetailed(), SMTP_TIMEOUT_MS, 'SMTP verification')
+        .then((r) => r)
+        .catch((err) => ({ ok: false, reason: 'timeout', error: err.message })),
       getQueueStats().catch((err) => ({
         completed: 0,
         failed: 0,
@@ -238,6 +238,7 @@ const healthCheckHandler = async (req, res) => {
       })),
     ]);
 
+    const smtpOk = Boolean(smtpResult?.ok);
     const duration = Date.now() - start;
 
     if (duration > HEALTH_TIMEOUT_MS) {
@@ -247,6 +248,7 @@ const healthCheckHandler = async (req, res) => {
         duration_ms: duration,
         db: dbStatus,
         smtp: smtpOk ? 'connected' : 'not_configured',
+        smtpDetails: smtpResult,
         emailQueue: queueStats,
         timestamp: new Date(),
       });
@@ -258,6 +260,7 @@ const healthCheckHandler = async (req, res) => {
       db: dbStatus,
       smtpConnected: smtpOk,
       smtp: smtpOk ? 'connected' : 'not_configured',
+      smtpDetails: smtpResult,
       emailQueue: queueStats,
       timestamp: new Date(),
     });

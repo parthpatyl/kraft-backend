@@ -73,6 +73,24 @@ export function buildUserPayload(user) {
 }
 
 export function checkUserAccessEligibility(user, portalMode = 'employee') {
+  if (user.status === 'pending_verification') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'EMAIL_NOT_VERIFIED',
+      error: 'Please verify your email address using the link sent to your inbox before signing in.',
+    };
+  }
+
+  if (user.status === 'pending_approval') {
+    return {
+      ok: false,
+      status: 403,
+      code: 'PENDING_APPROVAL',
+      error: 'Your email is verified, and your account is awaiting administrator approval.',
+    };
+  }
+
   if (user.is_active === false || user.status === 'suspended') {
     return {
       ok: false,

@@ -45,11 +45,24 @@ export async function createTransporter() {
   return transporter;
 }
 
-export async function verifyConnection() {
+export async function verifyConnectionDetailed() {
+  const hasHost = Boolean(emailConfig.host);
+  const hasUser = Boolean(emailConfig.auth?.user && emailConfig.auth.user !== 'placeholder');
+  const hasPass = Boolean(emailConfig.auth?.pass);
+
+  if (!hasHost || !hasUser || !hasPass) {
+    return {
+      ok: false,
+      reason: 'missing_credentials',
+      hasHost,
+      hasUser,
+      hasPass,
+      host: emailConfig.host || null,
+      port: emailConfig.port || null,
+    };
+  }
+
   try {
-    if (!emailConfig.host || !emailConfig.auth?.user || emailConfig.auth?.user === 'placeholder') {
-      return false;
-    }
     if (!transporter) {
       await createTransporter();
     }
@@ -59,14 +72,30 @@ export async function verifyConnection() {
     );
     await Promise.race([verifyPromise, timeoutPromise]);
     logger.info('SMTP Connection Verified Successfully');
-    return true;
+    return {
+      ok: true,
+      host: emailConfig.host,
+      port: emailConfig.port,
+    };
   } catch (err) {
     logger.warn('SMTP Connection Verification Failed', {
       error: err.message,
       code: err.code,
     });
-    return false;
+    return {
+      ok: false,
+      reason: 'verify_failed',
+      error: err.message,
+      code: err.code || null,
+      host: emailConfig.host,
+      port: emailConfig.port,
+    };
   }
+}
+
+export async function verifyConnection() {
+  const res = await verifyConnectionDetailed();
+  return res.ok;
 }
 
 export function renderTemplate(templateName, data) {
@@ -125,6 +154,24 @@ export async function sendEmail({ to, subject, html, text, replyTo, priority }) 
     });
     throw err;
   }
+}
+
+export function getSmtpDiagnostics() {
+  return {
+    configured: Boolean(emailConfig.host && emailConfig.auth?.user && emailConfig.auth?.pass),
+    host: emailConfig.host,
+    port: emailConfig.port,
+    secure: emailConfig.secure,
+    user: emailConfig.auth?.user || null,
+    fromEmail: emailConfig.fromEmail || null,
+    adminEmail: emailConfig.adminEmail || null,
+    adminUrl: emailConfig.adminUrl || null,
+    fromMatchesUser: Boolean(
+      emailConfig.auth?.user &&
+      emailConfig.fromEmail &&
+      emailConfig.auth.user.toLowerCase() === emailConfig.fromEmail.toLowerCase()
+    ),
+  };
 }
 
 export { transporter };
