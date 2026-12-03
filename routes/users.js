@@ -198,10 +198,7 @@ router.patch('/:id(\\d+)/status', requirePermission('manage:users'), async (req,
     if (!current) return res.status(404).json({ error: 'User not found' });
 
     if (!isActive && current.role === 'admin') {
-      const activeAdmins = await query("SELECT COUNT(*)::int FROM users WHERE role = 'admin' AND is_active = TRUE AND status != 'suspended'");
-      if (activeAdmins.rows[0].count <= 1) {
-        return res.status(400).json({ error: 'Cannot suspend the last active admin.' });
-      }
+      return res.status(403).json({ error: 'Administrator accounts cannot be suspended.' });
     }
 
     const nextStatus = isActive
@@ -257,12 +254,9 @@ router.put('/:id(\\d+)', requirePermission('manage:users'), async (req, res, nex
       if (dup.rows.length > 0) return res.status(409).json({ error: 'A user with this email already exists' });
     }
 
-    // Prevent demoting the last active admin
+    // Administrator role is immutable and granted full access
     if (current.role === 'admin' && role !== undefined && role !== 'admin') {
-      const adminCount = await query("SELECT COUNT(*)::int FROM users WHERE role = 'admin' AND is_active = TRUE AND status != 'suspended'");
-      if (adminCount.rows[0].count <= 1) {
-        return res.status(400).json({ error: 'Cannot demote the last active admin. Create another admin first.' });
-      }
+      return res.status(403).json({ error: 'Administrator role is immutable and cannot be changed.' });
     }
 
     if (name !== undefined && !name.trim()) return res.status(400).json({ error: 'Name cannot be empty' });

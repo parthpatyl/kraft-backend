@@ -21,6 +21,7 @@ import {
   verifyGoogleIdToken,
 } from '../src/utils/authSession.js';
 import {
+  renderAuthEmail,
   sendAccountActivatedEmail,
   sendNewDeviceAlertEmail,
 } from '../src/utils/authEmails.js';
@@ -819,6 +820,112 @@ router.post('/update-profile', requireAuth, async (req, res, next) => {
       [name !== undefined && name.trim() ? name.trim() : null, email !== undefined && email.trim() ? email.trim().toLowerCase() : null, req.user.id]
     );
     res.json({ message: 'Profile updated successfully', user: result.rows[0] });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Request verified email change (sends confirmation link to the NEW email address)
+router.post('/request-email-change', requireAuth, async (req, res, next) => {
+  try {
+    const { newEmail } = req.body || {};
+    const emailCheck = validateEmail(newEmail);
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ error: 'Valid new email is required', details: emailCheck.error });
+    }
+
+    const normalizedNewEmail = String(newEmail).trim().toLowerCase();
+    if (normalizedNewEmail === String(req.user.email || '').trim().toLowerCase()) {
+      return res.status(400).json({ error: 'New email must be different from your current email.' });
+    }
+
+    const dup = await query('SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id != $2', [normalizedNewEmail, req.user.id]);
+    if (dup.rows.length > 0) {
+      return res.status(409).json({ error: 'A user with this email already exists.' });
+    }
+
+    const rawToken = generateOpaqueToken(32);
+    await createAuthToken({
+      userId: req.user.id,
+      type: 'email_change',
+      rawValue: rawToken,
+      ttlMs: RESET_TTL_MS,
+      maxAttempts: 1,
+      metadata: { newEmail: normalizedNewEmail },
+    });
+
+    const confirmUrl = `${getAdminBaseUrl()}/?email_change_token=${rawToken}`;
+    try {
+      await sendEmail({
+        to: normalizedNewEmail,
+        subject: 'Confirm your new Kraft Your Trip email address',
+        html: renderAuthEmail({
+          badge: 'Email Verification',
+          title: 'Confirm your email change',
+          intro: `Hi ${req.user.name}, click below to verify and switch your Kraft Your Trip account email to ${normalizedNewEmail}.`,
+          details: [
+            { label: 'Current Email', value: req.user.email },
+            { label: 'New Email', value: normalizedNewEmail },
+          ],
+          ctaLabel: 'Confirm New Email',
+          ctaUrl: confirmUrl,
+          footerNote: 'This confirmation link expires in 1 hour. If you did not request this change, you can safely ignore this email.',
+        }),
+        text: `Hi ${req.user.name},\n\nConfirm changing your Kraft Your Trip email to ${normalizedNewEmail} (valid for 1 hour):\n${confirmUrl}`,
+      });
+    } catch (emailErr) {
+      logger.warn('Failed to send email change verification', { error: emailErr.message });
+      return res.status(500).json({ error: 'Could not send verification email. Check SMTP settings on the server.' });
+    }
+
+    res.json({ message: `Verification link sent to ${normalizedNewEmail}. Check your inbox to confirm.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Confirm verified email change from link
+router.post('/confirm-email-change', authLimiter, async (req, res, next) => {
+  try {
+    const { token } = req.body || {};
+    if (!token) {
+      return res.status(400).json({ error: 'Verification token is required' });
+    }
+
+    const tokenHash = hashToken(token);
+    const tokenRes = await query(
+      `SELECT t.*, u.name, u.email AS old_email, u.is_active, u.status
+       FROM auth_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.type = 'email_change' AND t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > NOW()`,
+      [tokenHash]
+    );
+    const row = tokenRes.rows[0];
+    if (!row) {
+      return res.status(400).json({ error: 'This email verification link is invalid or has expired.' });
+    }
+    if (row.is_active === false || row.status === 'suspended') {
+      return res.status(403).json({ error: 'Your account has been suspended.' });
+    }
+
+    const newEmail = row.metadata?.newEmail;
+    if (!newEmail) {
+      return res.status(400).json({ error: 'Invalid email verification payload.' });
+    }
+
+    const dup = await query('SELECT id FROM users WHERE LOWER(email) = LOWER($1) AND id != $2', [newEmail, row.user_id]);
+    if (dup.rows.length > 0) {
+      return res.status(409).json({ error: 'That email address is already in use by another account.' });
+    }
+
+    await query('UPDATE users SET email = $1 WHERE id = $2', [newEmail, row.user_id]);
+    await query('UPDATE auth_tokens SET used_at = NOW() WHERE id = $1', [row.id]);
+    await revokeAllUserSessions(row.user_id);
+
+    res.json({
+      message: `Email updated to ${newEmail}. Please sign in with your new email.`,
+      email: newEmail,
+    });
   } catch (err) {
     next(err);
   }

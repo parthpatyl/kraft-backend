@@ -172,7 +172,7 @@ export async function revokeAllUserSessions(userId, exceptSessionId = null) {
   }
 }
 
-export async function createAuthToken({ userId, type, rawValue, ttlMs, maxAttempts = 5 }) {
+export async function createAuthToken({ userId, type, rawValue, ttlMs, maxAttempts = 5, metadata = null }) {
   const tokenHash = hashToken(rawValue);
   const expiresAt = new Date(Date.now() + ttlMs);
   await query(
@@ -180,9 +180,9 @@ export async function createAuthToken({ userId, type, rawValue, ttlMs, maxAttemp
     [userId, type]
   );
   await query(
-    `INSERT INTO auth_tokens (user_id, type, token_hash, max_attempts, expires_at)
-     VALUES ($1, $2, $3, $4, $5)`,
-    [userId, type, tokenHash, maxAttempts, expiresAt]
+    `INSERT INTO auth_tokens (user_id, type, token_hash, max_attempts, metadata, expires_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [userId, type, tokenHash, maxAttempts, metadata ? JSON.stringify(metadata) : null, expiresAt]
   );
   return { tokenHash, expiresAt };
 }
