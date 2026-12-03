@@ -2,13 +2,21 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 import app from '../server.js';
 import { query } from '../db/index.js';
+import { hashToken, __resetGoogleJwksCacheForTests } from '../src/utils/authSession.js';
 
 vi.mock('../db/index.js', () => ({
   query: vi.fn(),
   getClient: vi.fn(),
   default: { query: vi.fn() },
+}));
+
+vi.mock('../src/services/emailService.js', () => ({
+  sendEmail: vi.fn().mockResolvedValue({ messageId: 'mock-id' }),
+  verifyConnection: vi.fn().mockResolvedValue(true),
+  createTransporter: vi.fn(),
 }));
 
 describe('Auth API Routes', () => {
@@ -95,6 +103,231 @@ describe('Auth API Routes', () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toHaveProperty('message', 'Password changed successfully');
+    });
+  });
+
+  describe('Portal Mode & Account Lifecycle Guards', () => {
+    it('rejects non-admin employee on Admin Access portal tab with PORTAL_ROLE_MISMATCH', async () => {
+      const hash = await bcrypt.hash('secret123', 10);
+      query.mockResolvedValueOnce({
+        rows: [{ id: 2, name: 'Sales Staff', email: 'sales@kraft.com', password_hash: hash, role: 'sales', is_active: true, status: 'active' }]
+      });
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'sales@kraft.com', password: 'secret123', portalMode: 'admin' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('PORTAL_ROLE_MISMATCH');
+      expect(res.body.suggestedPortal).toBe('employee');
+    });
+
+    it('blocks suspended accounts from logging in', async () => {
+      const hash = await bcrypt.hash('secret123', 10);
+      query.mockResolvedValueOnce({
+        rows: [{ id: 3, name: 'Suspended Staff', email: 'old@kraft.com', password_hash: hash, role: 'operations', is_active: false, status: 'suspended' }]
+      });
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'old@kraft.com', password: 'secret123', portalMode: 'employee' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('ACCOUNT_SUSPENDED');
+    });
+
+    it('blocks invited accounts without password from password login', async () => {
+      query.mockResolvedValueOnce({
+        rows: [{ id: 4, name: 'New Hire', email: 'hire@kraft.com', password_hash: null, role: 'sales', is_active: true, status: 'invited' }]
+      });
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'hire@kraft.com', password: 'secret123', portalMode: 'employee' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('INVITE_PENDING');
+    });
+  });
+
+  describe('Session-backed JWT & Refresh Rotation', () => {
+    it('rejects session-backed JWT when session is revoked in DB', async () => {
+      const token = jwt.sign({ id: 1, name: 'Admin', role: 'admin', sid: 'sess-revoked' }, process.env.JWT_SECRET);
+      query.mockResolvedValueOnce({
+        rows: [{ session_id: 'sess-revoked', revoked_at: new Date().toISOString(), expires_at: new Date(Date.now() + 60000).toISOString(), id: 1, is_active: true, status: 'active' }]
+      });
+
+      const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(401);
+    });
+
+    it('rotates refresh token on POST /api/auth/refresh', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [{
+            session_id: 'sess-1',
+            revoked_at: null,
+            expires_at: new Date(Date.now() + 3600000).toISOString(),
+            portal_mode: 'employee',
+            id: 2,
+            name: 'Ops User',
+            email: 'ops@kraft.com',
+            role: 'operations',
+            is_active: true,
+            status: 'active',
+          }]
+        })
+        .mockResolvedValueOnce({ rows: [] }) // UPDATE user_sessions
+        .mockResolvedValueOnce({ rows: [] }); // UPDATE users
+
+      const res = await request(app).post('/api/auth/refresh').send({ refreshToken: 'raw-refresh-token' });
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty('token');
+      expect(res.body).toHaveProperty('refreshToken');
+      expect(res.body.refreshToken).not.toBe('raw-refresh-token');
+      expect(res.body.user.role).toBe('operations');
+    });
+  });
+
+  describe('Email OTP, Invite Onboarding, Password Reset & Google SSO', () => {
+    it('rejects wrong OTP code and increments attempts', async () => {
+      query
+        .mockResolvedValueOnce({ rows: [{ id: 5, email: 'emp@kraft.com', role: 'sales', is_active: true, status: 'active' }] })
+        .mockResolvedValueOnce({
+          rows: [{ id: 10, token_hash: hashToken('654321'), attempts: 0, max_attempts: 5, expires_at: new Date(Date.now() + 60000).toISOString() }]
+        })
+        .mockResolvedValueOnce({ rows: [] }); // UPDATE attempts
+
+      const res = await request(app).post('/api/auth/otp/verify').send({ email: 'emp@kraft.com', code: '000000', portalMode: 'employee' });
+      expect(res.status).toBe(401);
+      expect(res.body.error).toMatch(/Invalid sign-in code/i);
+    });
+
+    it('verifies valid OTP and issues session tokens', async () => {
+      query
+        .mockResolvedValueOnce({ rows: [{ id: 5, name: 'Emp', email: 'emp@kraft.com', role: 'sales', is_active: true, status: 'active' }] })
+        .mockResolvedValueOnce({
+          rows: [{ id: 10, token_hash: hashToken('654321'), attempts: 0, max_attempts: 5, expires_at: new Date(Date.now() + 60000).toISOString() }]
+        })
+        .mockResolvedValueOnce({ rows: [] }) // mark used
+        .mockResolvedValueOnce({ rows: [] }) // activate user
+        .mockResolvedValueOnce({ rows: [{ id: 'sess-otp', expires_at: new Date(Date.now() + 86400000).toISOString() }] }); // insert session
+
+      const res = await request(app).post('/api/auth/otp/verify').send({ email: 'emp@kraft.com', code: '654321', portalMode: 'employee' });
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty('token');
+      expect(res.body).toHaveProperty('refreshToken');
+    });
+
+    it('accepts staff invite by setting password and creating session', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [{ token_id: 9, user_id: 6, id: 6, name: 'New Ops', email: 'newops@kraft.com', role: 'operations', is_active: true, status: 'invited', google_sub: null }]
+        })
+        .mockResolvedValueOnce({ rows: [] }) // update user
+        .mockResolvedValueOnce({ rows: [] }) // mark invite used
+        .mockResolvedValueOnce({ rows: [{ id: 'sess-inv', expires_at: new Date(Date.now() + 86400000).toISOString() }] });
+
+      const res = await request(app).post('/api/auth/invite/accept').send({
+        token: 'valid-invite-token',
+        password: 'StrongPassword1',
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.user.email).toBe('newops@kraft.com');
+      expect(res.body).toHaveProperty('refreshToken');
+    });
+
+    it('resets password and revokes all user sessions', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [{ id: 12, user_id: 6, is_active: true, status: 'active' }]
+        })
+        .mockResolvedValueOnce({ rows: [] }) // update password
+        .mockResolvedValueOnce({ rows: [] }) // mark token used
+        .mockResolvedValueOnce({ rows: [] }); // revoke sessions
+
+      const res = await request(app).post('/api/auth/reset-password').send({
+        token: 'reset-tok',
+        newPassword: 'UpdatedPassword9',
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.message).toMatch(/Password has been reset/i);
+    });
+
+    it('enforces strict invite-only rule for Google Sign-In', async () => {
+      __resetGoogleJwksCacheForTests();
+      process.env.GOOGLE_CLIENT_ID = 'test-google-client.apps.googleusercontent.com';
+
+      const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+      const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'test-kid-1', use: 'sig', alg: 'RS256' };
+      const idToken = jwt.sign(
+        { sub: 'g-123', email: 'stranger@gmail.com', email_verified: true, name: 'Stranger' },
+        privateKey,
+        { algorithm: 'RS256', keyid: 'test-kid-1', audience: process.env.GOOGLE_CLIENT_ID, issuer: 'https://accounts.google.com', expiresIn: '5m' }
+      );
+
+      const originalFetch = global.fetch;
+      global.fetch = vi.fn().mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ keys: [jwk] }),
+      });
+
+      query.mockResolvedValueOnce({ rows: [] }); // no matching staff user
+
+      const res = await request(app).post('/api/auth/google').send({ credential: idToken, portalMode: 'employee' });
+      global.fetch = originalFetch;
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('INVITE_REQUIRED');
+    });
+  });
+
+  describe('First-Time Admin Setup & Config', () => {
+    it('GET /api/auth/config reports needsAdminSetup: true when 0 active admins exist', async () => {
+      process.env.ADMIN_SETUP_KEY = 'bootstrap-key-123';
+      query.mockResolvedValueOnce({ rows: [{ cnt: 0 }] });
+
+      const res = await request(app).get('/api/auth/config');
+      expect(res.status).toBe(200);
+      expect(res.body.dbConnected).toBe(true);
+      expect(res.body.needsAdminSetup).toBe(true);
+      expect(res.body.setupMode).toBe('key');
+      delete process.env.ADMIN_SETUP_KEY;
+    });
+
+    it('POST /api/auth/admin-setup locks with 403 when an admin already exists', async () => {
+      query.mockResolvedValueOnce({ rows: [{ cnt: 1 }] });
+
+      const res = await request(app).post('/api/auth/admin-setup').send({
+        name: 'Rogue Admin',
+        email: 'rogue@kraft.com',
+        password: 'Password1',
+        setupKey: 'anything',
+      });
+      expect(res.status).toBe(403);
+      expect(res.body.error).toMatch(/already exists/i);
+    });
+
+    it('POST /api/auth/admin-setup creates first admin when setupKey matches and 0 admins exist', async () => {
+      process.env.ADMIN_SETUP_KEY = 'my-setup-secret';
+      query
+        .mockResolvedValueOnce({ rows: [{ cnt: 0 }] }) // admin count
+        .mockResolvedValueOnce({ rows: [] }) // duplicate email check
+        .mockResolvedValueOnce({ rows: [{ id: 1, name: 'Founder', email: 'founder@kraft.com', role: 'admin' }] }) // insert admin
+        .mockResolvedValueOnce({ rows: [{ id: 'sess-boot', expires_at: new Date(Date.now() + 86400000).toISOString() }] }); // insert session
+
+      const res = await request(app).post('/api/auth/admin-setup').send({
+        name: 'Founder',
+        email: 'founder@kraft.com',
+        password: 'Password1',
+        setupKey: 'my-setup-secret',
+      });
+      delete process.env.ADMIN_SETUP_KEY;
+
+      expect(res.status).toBe(201);
+      expect(res.body.user.role).toBe('admin');
+      expect(res.body).toHaveProperty('token');
+      expect(res.body).toHaveProperty('refreshToken');
     });
   });
 });
