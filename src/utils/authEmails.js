@@ -20,8 +20,37 @@ export function formatRoleLabel(role) {
   return ROLE_LABELS[role] || (role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Team Member');
 }
 
-export function getAdminBaseUrl() {
-  return (emailConfig.adminUrl || 'http://localhost:5174').replace(/\/+$/, '');
+export function sanitizeBaseUrl(rawUrl, fallbackOrigin = '') {
+  let val = String(rawUrl || '').trim().replace(/^['"]+|['"]+$/g, '');
+  // Strip accidental KEY= prefix (e.g. ALLOWED_ORIGINS=agency.kraftyourtrip.com)
+  if (/^[A-Z0-9_]+=/.test(val)) {
+    val = val.replace(/^[A-Z0-9_]+=/, '').trim();
+  }
+  if (val.includes(',')) {
+    val = val.split(',')[0].trim();
+  }
+  if (val && !/^https?:\/\//i.test(val)) {
+    const isLocal = /^(localhost|127\.0\.0\.1)(:[0-9]+)?/i.test(val);
+    val = `${isLocal ? 'http' : 'https'}://${val}`;
+  }
+  try {
+    const parsed = new URL(val);
+    // If configured ADMIN_URL is localhost in production but request came from an external origin, prefer request origin
+    if (/^(localhost|127\.0\.0\.1)$/i.test(parsed.hostname) && fallbackOrigin && /^https?:\/\//i.test(fallbackOrigin)) {
+      return fallbackOrigin.replace(/\/+$/, '');
+    }
+    return parsed.origin;
+  } catch {
+    if (fallbackOrigin && /^https?:\/\//i.test(fallbackOrigin)) {
+      return fallbackOrigin.replace(/\/+$/, '');
+    }
+    return 'http://localhost:5174';
+  }
+}
+
+export function getAdminBaseUrl(req = null) {
+  const origin = req?.headers?.origin ? String(req.headers.origin).trim() : '';
+  return sanitizeBaseUrl(emailConfig.adminUrl, origin);
 }
 
 export function renderAuthEmail({ badge, title, intro, details = [], ctaLabel, ctaUrl, footerNote }) {

@@ -3,7 +3,6 @@ import bcrypt from 'bcryptjs';
 import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
 import { sendEmail } from '../src/services/emailService.js';
-import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { validateEmail } from '../src/utils/validation.js';
 import {
@@ -12,15 +11,12 @@ import {
   revokeAllUserSessions,
   validatePasswordPolicy,
 } from '../src/utils/authSession.js';
+import { getAdminBaseUrl } from '../src/utils/authEmails.js';
 
 const router = Router();
 
 const VALID_ROLES = ['admin', 'operations', 'sales', 'owner'];
 const INVITE_TTL_MS = 48 * 60 * 60 * 1000; // 48 hours
-
-function getAdminBaseUrl() {
-  return (emailConfig.adminUrl || 'http://localhost:5174').replace(/\/+$/, '');
-}
 
 async function sendInviteEmail({ name, email, role, inviteUrl }) {
   await sendEmail({
@@ -115,21 +111,23 @@ router.post('/', requirePermission('manage:users'), async (req, res, next) => {
       maxAttempts: 1,
     });
 
-    const inviteUrl = `${getAdminBaseUrl()}/?invite_token=${rawInviteToken}`;
+    const inviteUrl = `${getAdminBaseUrl(req)}/?invite_token=${rawInviteToken}`;
     let inviteSent = false;
+    let emailError = null;
     try {
       await sendInviteEmail({ name: newUser.name, email: newUser.email, role: newUser.role, inviteUrl });
       inviteSent = true;
       logger.info('Dispatched staff invite email', { email: newUser.email, role });
     } catch (emailErr) {
-      logger.warn('Could not dispatch invite email; returning fallback link to admin', { error: emailErr.message });
+      emailError = emailErr?.message || 'SMTP delivery failed';
+      logger.warn('Could not dispatch invite email; returning fallback link to admin', { error: emailError });
     }
 
     res.status(201).json({
       ...newUser,
       active_sessions: 0,
       inviteSent,
-      ...(inviteSent ? {} : { inviteUrl }),
+      ...(inviteSent ? {} : { inviteUrl, emailError }),
     });
   } catch (err) {
     next(err);
@@ -161,19 +159,21 @@ router.post('/:id(\\d+)/resend-invite', requirePermission('manage:users'), async
 
     await query('UPDATE users SET invited_at = NOW(), invited_by = $1 WHERE id = $2', [req.user?.id || null, user.id]);
 
-    const inviteUrl = `${getAdminBaseUrl()}/?invite_token=${rawInviteToken}`;
+    const inviteUrl = `${getAdminBaseUrl(req)}/?invite_token=${rawInviteToken}`;
     let inviteSent = false;
+    let emailError = null;
     try {
       await sendInviteEmail({ name: user.name, email: user.email, role: user.role, inviteUrl });
       inviteSent = true;
     } catch (emailErr) {
-      logger.warn('Could not resend invite email', { error: emailErr.message });
+      emailError = emailErr?.message || 'SMTP delivery failed';
+      logger.warn('Could not resend invite email', { error: emailError });
     }
 
     res.json({
       message: inviteSent ? 'Invitation email resent' : 'Email delivery unavailable; copy the invite link below.',
       inviteSent,
-      ...(inviteSent ? {} : { inviteUrl }),
+      ...(inviteSent ? {} : { inviteUrl, emailError }),
     });
   } catch (err) {
     next(err);
