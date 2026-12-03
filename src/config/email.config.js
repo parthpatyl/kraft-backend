@@ -25,6 +25,8 @@ const emailConfig = {
   adminEmail: cleanEnvStr(process.env.ADMIN_EMAIL, 'info@kraftyourtrip.com'),
   appUrl: cleanEnvStr(process.env.APP_URL, 'http://localhost:5000'),
   adminUrl: cleanEnvStr(process.env.ADMIN_URL) || cleanEnvStr(process.env.APP_URL, 'http://localhost:5000'),
+  resendApiKey: cleanEnvStr(process.env.RESEND_API_KEY, ''),
+  brevoApiKey: cleanEnvStr(process.env.BREVO_API_KEY, ''),
   pool: true,
   maxConnections: 5,
   maxMessages: 100,

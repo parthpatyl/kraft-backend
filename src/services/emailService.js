@@ -46,6 +46,21 @@ export async function createTransporter() {
 }
 
 export async function verifyConnectionDetailed() {
+  if (emailConfig.brevoApiKey) {
+    return {
+      ok: true,
+      transport: 'brevo-https',
+      fromEmail: emailConfig.fromEmail || null,
+    };
+  }
+  if (emailConfig.resendApiKey) {
+    return {
+      ok: true,
+      transport: 'resend-https',
+      fromEmail: emailConfig.fromEmail || null,
+    };
+  }
+
   const hasHost = Boolean(emailConfig.host);
   const hasUser = Boolean(emailConfig.auth?.user && emailConfig.auth.user !== 'placeholder');
   const hasPass = Boolean(emailConfig.auth?.pass);
@@ -112,7 +127,84 @@ export function renderTemplate(templateName, data) {
   }
 }
 
+function parseRecipientList(to) {
+  return String(to || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+async function sendViaBrevo({ to, subject, html, text, replyTo }) {
+  const senderEmail = emailConfig.fromEmail || emailConfig.auth?.user || 'info@kraftyourtrip.com';
+  const payload = {
+    sender: { name: emailConfig.fromName || 'Kraft Your Trip', email: senderEmail },
+    to: parseRecipientList(to).map((email) => ({ email })),
+    subject,
+    ...(html ? { htmlContent: html } : {}),
+    ...(text ? { textContent: text } : {}),
+    ...(replyTo ? { replyTo: { email: replyTo } } : {}),
+  };
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'accept': 'application/json',
+      'content-type': 'application/json',
+      'api-key': emailConfig.brevoApiKey,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.message || `Brevo API error (${res.status})`);
+    err.code = data.code || `HTTP_${res.status}`;
+    throw err;
+  }
+
+  logger.info('Email Sent via Brevo HTTPS API', { to, subject, messageId: data.messageId });
+  return { messageId: data.messageId || `brevo-${Date.now()}`, response: '201 Created (Brevo HTTPS)' };
+}
+
+async function sendViaResend({ to, subject, html, text, replyTo }) {
+  const senderEmail = emailConfig.fromEmail || emailConfig.auth?.user || 'info@kraftyourtrip.com';
+  const payload = {
+    from: `${emailConfig.fromName || 'Kraft Your Trip'} <${senderEmail}>`,
+    to: parseRecipientList(to),
+    subject,
+    ...(html ? { html } : {}),
+    ...(text ? { text } : {}),
+    ...(replyTo ? { reply_to: replyTo } : {}),
+  };
+
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'authorization': `Bearer ${emailConfig.resendApiKey}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.message || `Resend API error (${res.status})`);
+    err.code = data.name || `HTTP_${res.status}`;
+    throw err;
+  }
+
+  logger.info('Email Sent via Resend HTTPS API', { to, subject, messageId: data.id });
+  return { messageId: data.id || `resend-${Date.now()}`, response: '200 OK (Resend HTTPS)' };
+}
+
 export async function sendEmail({ to, subject, html, text, replyTo, priority }) {
+  if (emailConfig.brevoApiKey) {
+    return sendViaBrevo({ to, subject, html, text, replyTo });
+  }
+  if (emailConfig.resendApiKey) {
+    return sendViaResend({ to, subject, html, text, replyTo });
+  }
+
   if (!transporter) {
     await createTransporter();
   }
@@ -157,8 +249,18 @@ export async function sendEmail({ to, subject, html, text, replyTo, priority }) 
 }
 
 export function getSmtpDiagnostics() {
+  const transport = emailConfig.brevoApiKey
+    ? 'brevo-https'
+    : emailConfig.resendApiKey
+      ? 'resend-https'
+      : 'smtp';
   return {
-    configured: Boolean(emailConfig.host && emailConfig.auth?.user && emailConfig.auth?.pass),
+    configured: Boolean(
+      emailConfig.brevoApiKey ||
+      emailConfig.resendApiKey ||
+      (emailConfig.host && emailConfig.auth?.user && emailConfig.auth?.pass)
+    ),
+    transport,
     host: emailConfig.host,
     port: emailConfig.port,
     secure: emailConfig.secure,
