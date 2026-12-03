@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query } from '../db/index.js';
@@ -27,23 +26,6 @@ const router = Router();
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
 
-// Ephemeral bootstrap OTP store when 0 admins exist and ADMIN_SETUP_KEY is unset
-let pendingAdminBootstrapOtp = null;
-
-function maskEmail(addr = '') {
-  const [local, domain] = String(addr).split('@');
-  if (!local || !domain) return '';
-  const visible = local.slice(0, 2);
-  return `${visible}${'*'.repeat(Math.max(2, local.length - 2))}@${domain}`;
-}
-
-function constantTimeMatch(a, b) {
-  const bufA = Buffer.from(String(a || ''), 'utf8');
-  const bufB = Buffer.from(String(b || ''), 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
-}
-
 async function getActiveAdminCount() {
   const countRes = await query(
     "SELECT COUNT(*)::int AS cnt FROM users WHERE role = 'admin' AND is_active = TRUE AND status != 'suspended'"
@@ -58,7 +40,6 @@ function getAdminBaseUrl() {
 // Public auth configuration (Google SSO, DB health, and First-Time Admin Setup status)
 router.get('/config', async (req, res) => {
   const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
-  const setupKeyConfigured = Boolean((process.env.ADMIN_SETUP_KEY || '').trim());
   let dbConnected = false;
   let needsAdminSetup = false;
 
@@ -76,65 +57,7 @@ router.get('/config', async (req, res) => {
     googleClientId: clientId || null,
     dbConnected,
     needsAdminSetup,
-    setupMode: setupKeyConfigured ? 'key' : 'email_otp',
-    adminEmailHint: !setupKeyConfigured && needsAdminSetup ? maskEmail(emailConfig.adminEmail) : null,
   });
-});
-
-// Request 6-digit OTP to ADMIN_EMAIL for First-Time Admin Setup (when 0 admins exist & no ADMIN_SETUP_KEY)
-router.post('/admin-setup/request-otp', authLimiter, async (req, res, next) => {
-  try {
-    const setupKey = (process.env.ADMIN_SETUP_KEY || '').trim();
-    if (setupKey) {
-      return res.status(400).json({ error: 'Setup key mode is active. Enter your ADMIN_SETUP_KEY to continue.' });
-    }
-
-    const adminCount = await getActiveAdminCount();
-    if (adminCount > 0) {
-      return res.status(403).json({ error: 'Admin setup is locked because an administrator already exists.' });
-    }
-
-    const targetEmail = (emailConfig.adminEmail || '').trim().toLowerCase();
-    if (!targetEmail) {
-      return res.status(500).json({ error: 'ADMIN_EMAIL is not configured on the server.' });
-    }
-
-    const code = generateOtpCode();
-    pendingAdminBootstrapOtp = {
-      email: targetEmail,
-      otpHash: hashToken(code),
-      expiresAt: Date.now() + OTP_TTL_MS,
-      attempts: 0,
-    };
-
-    try {
-      await sendEmail({
-        to: targetEmail,
-        subject: `${code} is your Kraft Your Trip Admin Setup Code`,
-        html: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e7e5e4; border-radius: 16px; background: #ffffff;">
-            <p style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: #b45309; margin: 0 0 8px 0;">First-Time Admin Setup</p>
-            <h2 style="color: #1c1917; font-size: 20px; margin: 0 0 12px 0;">Verify Admin Bootstrap</h2>
-            <p style="color: #57534e; font-size: 14px; line-height: 1.5; margin: 0 0 20px 0;">Enter this 6-digit verification code to create the first Administrator account. It expires in 10 minutes.</p>
-            <div style="background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 12px; padding: 18px; text-align: center; margin-bottom: 20px;">
-              <span style="font-family: monospace; font-size: 30px; font-weight: 800; letter-spacing: 0.25em; color: #1c1917;">${code}</span>
-            </div>
-          </div>
-        `,
-        text: `Your Kraft Your Trip Admin Setup code is: ${code} (valid for 10 minutes).`,
-      });
-    } catch (emailErr) {
-      logger.warn('Failed to send admin setup OTP', { error: emailErr.message });
-      return res.status(500).json({ error: 'Could not send verification email. Check SMTP settings or configure ADMIN_SETUP_KEY.' });
-    }
-
-    res.json({
-      message: `6-digit setup code sent to ${maskEmail(targetEmail)}.`,
-      adminEmailHint: maskEmail(targetEmail),
-    });
-  } catch (err) {
-    next(err);
-  }
 });
 
 // Complete First-Time Admin Setup (permanently locked once 1 active admin exists)
@@ -145,36 +68,14 @@ router.post('/admin-setup', authLimiter, async (req, res, next) => {
       return res.status(403).json({ error: 'Admin setup is locked because an administrator already exists.' });
     }
 
-    const { name, email, password, setupKey, otpCode } = req.body || {};
+    const { name, email, password } = req.body || {};
     if (!name || !String(name).trim()) {
       return res.status(400).json({ error: 'Administrator name is required' });
     }
 
-    const configuredKey = (process.env.ADMIN_SETUP_KEY || '').trim();
-    if (configuredKey) {
-      if (!setupKey || !constantTimeMatch(setupKey.trim(), configuredKey)) {
-        return res.status(403).json({ error: 'Invalid Admin Setup Key.' });
-      }
-      const emailCheck = validateEmail(email);
-      if (!emailCheck.isValid) {
-        return res.status(400).json({ error: 'Valid email is required' });
-      }
-    } else {
-      const targetEmail = (emailConfig.adminEmail || '').trim().toLowerCase();
-      if (!pendingAdminBootstrapOtp || Date.now() > pendingAdminBootstrapOtp.expiresAt) {
-        return res.status(400).json({ error: 'Setup verification code expired. Please request a new code.' });
-      }
-      if (pendingAdminBootstrapOtp.attempts >= 5) {
-        pendingAdminBootstrapOtp = null;
-        return res.status(400).json({ error: 'Too many invalid attempts. Please request a new setup code.' });
-      }
-      if (!otpCode || hashToken(String(otpCode).trim()) !== pendingAdminBootstrapOtp.otpHash) {
-        pendingAdminBootstrapOtp.attempts += 1;
-        return res.status(401).json({ error: 'Invalid setup verification code.' });
-      }
-      if (email && String(email).trim().toLowerCase() !== targetEmail) {
-        return res.status(403).json({ error: `First admin email must match configured ADMIN_EMAIL (${maskEmail(targetEmail)}).` });
-      }
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ error: 'Valid email is required' });
     }
 
     const pwdCheck = validatePasswordPolicy(password);
@@ -187,7 +88,7 @@ router.post('/admin-setup', authLimiter, async (req, res, next) => {
       return res.status(500).json({ error: 'JWT Secret is not configured on the server' });
     }
 
-    const finalEmail = (configuredKey ? String(email) : (email || emailConfig.adminEmail)).trim().toLowerCase();
+    const finalEmail = String(email).trim().toLowerCase();
     const existing = await query('SELECT id FROM users WHERE LOWER(email) = LOWER($1)', [finalEmail]);
     if (existing.rows.length > 0) {
       return res.status(409).json({ error: 'A user with this email already exists.' });
@@ -200,7 +101,6 @@ router.post('/admin-setup', authLimiter, async (req, res, next) => {
        RETURNING id, name, email, role`,
       [String(name).trim(), finalEmail, passwordHash]
     );
-    pendingAdminBootstrapOtp = null;
 
     const newAdmin = createdRes.rows[0];
     const sessionPayload = await createUserSession({
