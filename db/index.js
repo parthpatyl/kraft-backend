@@ -523,6 +523,10 @@ export const migrationsReady = (async () => {
   });
 
   await migrate('non-destructive baseline seed: packages, group_departures, corporate, testimonials', async () => {
+    if (process.env.ENABLE_AUTO_SEED !== 'true') {
+      return;
+    }
+
     // 1. Seed packages if fewer than 4 packages exist
     const pkgCountRes = await pool.query(`SELECT COUNT(*)::int FROM packages`);
     if (pkgCountRes.rows[0].count < 4) {
