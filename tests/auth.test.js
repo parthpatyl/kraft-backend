@@ -323,4 +323,37 @@ describe('Auth API Routes', () => {
       expect(res.body).toHaveProperty('refreshToken');
     });
   });
+
+  describe('Verified Email Change Flow', () => {
+    it('POST /api/auth/request-email-change creates token and sends verification email', async () => {
+      const token = jwt.sign({ id: 1, name: 'Admin', email: 'old@kraft.com', role: 'admin' }, process.env.JWT_SECRET);
+      query
+        .mockResolvedValueOnce({ rows: [] }) // duplicate check
+        .mockResolvedValueOnce({ rows: [] }) // invalidate prior tokens
+        .mockResolvedValueOnce({ rows: [] }); // insert token
+
+      const res = await request(app)
+        .post('/api/auth/request-email-change')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ newEmail: 'new@kraft.com' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.message).toMatch(/new@kraft\.com/i);
+    });
+
+    it('POST /api/auth/confirm-email-change updates email and revokes sessions', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [{ id: 5, user_id: 1, name: 'Admin', old_email: 'old@kraft.com', is_active: true, status: 'active', metadata: { newEmail: 'new@kraft.com' } }]
+        })
+        .mockResolvedValueOnce({ rows: [] }) // dup check
+        .mockResolvedValueOnce({ rows: [] }) // update user email
+        .mockResolvedValueOnce({ rows: [] }) // mark token used
+        .mockResolvedValueOnce({ rows: [] }); // revoke sessions
+
+      const res = await request(app).post('/api/auth/confirm-email-change').send({ token: 'email-chg-tok' });
+      expect(res.status).toBe(200);
+      expect(res.body.email).toBe('new@kraft.com');
+    });
+  });
 });

@@ -440,6 +440,7 @@ export const migrationsReady = (async () => {
     `);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_auth_tokens_lookup ON auth_tokens(type, token_hash)`);
     await pool.query(`CREATE INDEX IF NOT EXISTS idx_auth_tokens_user_type ON auth_tokens(user_id, type)`);
+    await pool.query(`ALTER TABLE auth_tokens ADD COLUMN IF NOT EXISTS metadata JSONB`);
   });
 
   await migrate('notifications: create table', () =>

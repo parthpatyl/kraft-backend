@@ -170,6 +170,7 @@ CREATE TABLE IF NOT EXISTS auth_tokens (
     token_hash VARCHAR(255) NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     max_attempts INTEGER NOT NULL DEFAULT 5,
+    metadata JSONB,
     expires_at TIMESTAMPTZ NOT NULL,
     used_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
