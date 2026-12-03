@@ -20,6 +20,10 @@ import {
   validatePasswordPolicy,
   verifyGoogleIdToken,
 } from '../src/utils/authSession.js';
+import {
+  sendAccountActivatedEmail,
+  sendNewDeviceAlertEmail,
+} from '../src/utils/authEmails.js';
 
 const router = Router();
 
@@ -111,6 +115,13 @@ router.post('/admin-setup', authLimiter, async (req, res, next) => {
       secret,
     });
 
+    sendAccountActivatedEmail({
+      name: newAdmin.name,
+      email: newAdmin.email,
+      role: newAdmin.role,
+      method: 'Password',
+    }).catch(() => {});
+
     res.status(201).json(sessionPayload);
   } catch (err) {
     next(err);
@@ -167,13 +178,32 @@ router.post('/login', authLimiter, async (req, res, next) => {
 
     await query('UPDATE users SET last_active_at = NOW() WHERE id = $1', [user.id]);
 
+    const wasInvited = user.status === 'invited';
     const sessionPayload = await createUserSession({
       user,
       req,
       portalMode,
       rememberMe: Boolean(rememberMe),
       secret,
+      detectNewDevice: !wasInvited,
     });
+
+    if (wasInvited) {
+      sendAccountActivatedEmail({
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        method: 'Email Code (OTP)',
+      }).catch(() => {});
+    } else if (sessionPayload.isNewDevice) {
+      sendNewDeviceAlertEmail({
+        name: user.name,
+        email: user.email,
+        portalMode,
+        deviceLabel: sessionPayload.deviceLabel,
+        ipAddress: sessionPayload.ipAddress,
+      }).catch(() => {});
+    }
 
     res.json(sessionPayload);
   } catch (err) {
@@ -243,13 +273,32 @@ router.post('/google', authLimiter, async (req, res, next) => {
       avatar_url: user.avatar_url || googleUser.picture,
     };
 
+    const wasInvited = user.status === 'invited';
     const sessionPayload = await createUserSession({
       user: updatedUser,
       req,
       portalMode,
       rememberMe: Boolean(rememberMe),
       secret,
+      detectNewDevice: !wasInvited,
     });
+
+    if (wasInvited) {
+      sendAccountActivatedEmail({
+        name: updatedUser.name,
+        email: updatedUser.email,
+        role: updatedUser.role,
+        method: 'Google Sign-In',
+      }).catch(() => {});
+    } else if (sessionPayload.isNewDevice) {
+      sendNewDeviceAlertEmail({
+        name: updatedUser.name,
+        email: updatedUser.email,
+        portalMode,
+        deviceLabel: sessionPayload.deviceLabel,
+        ipAddress: sessionPayload.ipAddress,
+      }).catch(() => {});
+    }
 
     res.json(sessionPayload);
   } catch (err) {
@@ -368,13 +417,32 @@ router.post('/otp/verify', authLimiter, async (req, res, next) => {
       [user.id]
     );
 
+    const wasInvited = user.status === 'invited';
     const sessionPayload = await createUserSession({
       user,
       req,
       portalMode,
       rememberMe: Boolean(rememberMe),
       secret,
+      detectNewDevice: !wasInvited,
     });
+
+    if (wasInvited) {
+      sendAccountActivatedEmail({
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        method: 'Email Code (OTP)',
+      }).catch(() => {});
+    } else if (sessionPayload.isNewDevice) {
+      sendNewDeviceAlertEmail({
+        name: user.name,
+        email: user.email,
+        portalMode,
+        deviceLabel: sessionPayload.deviceLabel,
+        ipAddress: sessionPayload.ipAddress,
+      }).catch(() => {});
+    }
 
     res.json(sessionPayload);
   } catch (err) {
@@ -603,6 +671,13 @@ router.post('/invite/accept', authLimiter, async (req, res, next) => {
       rememberMe: Boolean(rememberMe),
       secret,
     });
+
+    sendAccountActivatedEmail({
+      name: cleanName,
+      email: row.email,
+      role: row.role,
+      method: googleCredential ? 'Google Sign-In' : 'Password',
+    }).catch(() => {});
 
     res.json(sessionPayload);
   } catch (err) {

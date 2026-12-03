@@ -95,7 +95,7 @@ export function checkUserAccessEligibility(user, portalMode = 'employee') {
   return { ok: true };
 }
 
-export async function createUserSession({ user, req, portalMode = 'employee', rememberMe = false, secret }) {
+export async function createUserSession({ user, req, portalMode = 'employee', rememberMe = false, secret, detectNewDevice = false }) {
   const payload = buildUserPayload(user);
   const sessionId = crypto.randomUUID();
   const refreshToken = generateOpaqueToken(32);
@@ -128,6 +128,23 @@ export async function createUserSession({ user, req, portalMode = 'employee', re
     };
   }
 
+  let isNewDevice = false;
+  if (detectNewDevice) {
+    try {
+      const priorRes = await query(
+        `SELECT 1 FROM user_sessions
+         WHERE user_id = $1 AND device_label = $2 AND ip_address IS NOT DISTINCT FROM $3 AND id != $4
+         LIMIT 1`,
+        [user.id, deviceLabel, ipAddress, sessionId]
+      );
+      if (priorRes && Array.isArray(priorRes.rows) && priorRes.rows.length === 0) {
+        isNewDevice = true;
+      }
+    } catch {
+      // ignore detection error
+    }
+  }
+
   const accessToken = jwt.sign({ ...payload, sid: sessionId }, secret, { expiresIn: ACCESS_TOKEN_TTL });
   return {
     user: payload,
@@ -135,6 +152,9 @@ export async function createUserSession({ user, req, portalMode = 'employee', re
     refreshToken,
     sessionId,
     expiresAt: expiresAt.toISOString(),
+    deviceLabel,
+    ipAddress,
+    isNewDevice,
   };
 }
 
