@@ -3,9 +3,10 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query } from '../db/index.js';
 import requireAuth from '../middleware/requireAuth.js';
+import { requirePermission } from '../middleware/requireRole.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 import { validateEmail } from '../src/utils/validation.js';
-import { sendEmail } from '../src/services/emailService.js';
+import { sendEmail, verifyConnection, getSmtpDiagnostics } from '../src/services/emailService.js';
 import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import {
@@ -21,6 +22,7 @@ import {
   verifyGoogleIdToken,
 } from '../src/utils/authSession.js';
 import {
+  formatRoleLabel,
   getAdminBaseUrl,
   renderAuthEmail,
   sendAccountActivatedEmail,
@@ -31,6 +33,8 @@ const router = Router();
 
 const OTP_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
+const REGISTER_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const SELF_REGISTER_ROLES = ['sales', 'operations', 'owner'];
 
 async function getActiveAdminCount() {
   const countRes = await query(
@@ -494,12 +498,242 @@ router.post('/forgot-password', authLimiter, async (req, res, next) => {
         text: `Hi ${user.name},\n\nReset your password using this link (valid for 1 hour):\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
       });
     } catch (emailErr) {
-      logger.warn('Failed to send password reset email', { email: user.email, error: emailErr.message });
+      logger.warn('Failed to send password reset email', {
+        email: user.email,
+        error: emailErr.message,
+        code: emailErr.code,
+        command: emailErr.command,
+      });
     }
 
     res.json(genericResponse);
   } catch (err) {
     next(err);
+  }
+});
+
+// Self-service team registration (sends email verification link, then awaits admin approval)
+router.post('/register', authLimiter, async (req, res, next) => {
+  try {
+    const { name, email, password, requestedRole = 'sales' } = req.body || {};
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ error: 'Full name is required' });
+    }
+
+    const emailCheck = validateEmail(email);
+    if (!emailCheck.isValid) {
+      return res.status(400).json({ error: 'Valid email is required', details: emailCheck.error });
+    }
+
+    const pwdCheck = validatePasswordPolicy(password);
+    if (!pwdCheck.isValid) {
+      return res.status(400).json({ error: pwdCheck.error });
+    }
+
+    const cleanRole = SELF_REGISTER_ROLES.includes(requestedRole) ? requestedRole : 'sales';
+    const cleanName = String(name).trim();
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const passwordHash = await bcrypt.hash(password, 10);
+
+    const existingRes = await query('SELECT id, status FROM users WHERE LOWER(email) = LOWER($1)', [normalizedEmail]);
+    let userId;
+    if (existingRes.rows.length > 0) {
+      const existingUser = existingRes.rows[0];
+      if (existingUser.status !== 'pending_verification') {
+        return res.status(409).json({ error: 'An account with this email already exists. Please sign in or reset your password.' });
+      }
+      const updated = await query(
+        `UPDATE users
+         SET name = $1, password_hash = $2, role = $3, is_active = TRUE, auth_provider = 'password'
+         WHERE id = $4
+         RETURNING id`,
+        [cleanName, passwordHash, cleanRole, existingUser.id]
+      );
+      userId = updated.rows[0].id;
+    } else {
+      const inserted = await query(
+        `INSERT INTO users (name, email, password_hash, role, is_active, status, auth_provider)
+         VALUES ($1, $2, $3, $4, TRUE, 'pending_verification', 'password')
+         RETURNING id`,
+        [cleanName, normalizedEmail, passwordHash, cleanRole]
+      );
+      userId = inserted.rows[0].id;
+    }
+
+    const rawToken = generateOpaqueToken(32);
+    await createAuthToken({
+      userId,
+      type: 'email_verification',
+      rawValue: rawToken,
+      ttlMs: REGISTER_TTL_MS,
+      maxAttempts: 1,
+    });
+
+    const verifyUrl = `${getAdminBaseUrl(req)}/?verify_email_token=${rawToken}`;
+    try {
+      await sendEmail({
+        to: normalizedEmail,
+        subject: 'Verify your Kraft Your Trip account email',
+        html: renderAuthEmail({
+          badge: 'Email Verification',
+          title: `Confirm your email, ${cleanName}`,
+          intro: 'Thank you for registering for the Kraft Your Trip Agency Portal. Verify your email address below so an administrator can review and approve your access.',
+          details: [
+            { label: 'Work Email', value: normalizedEmail },
+            { label: 'Requested Role', value: formatRoleLabel(cleanRole) },
+          ],
+          ctaLabel: 'Verify Email Address',
+          ctaUrl: verifyUrl,
+          footerNote: 'This verification link expires in 24 hours. After verification, an administrator will approve your account before you can sign in.',
+        }),
+        text: `Hi ${cleanName},\n\nVerify your Kraft Your Trip account email (valid for 24 hours):\n${verifyUrl}\n\nRequested Role: ${formatRoleLabel(cleanRole)}\nAfter verifying your email, an administrator will approve your access.`,
+      });
+    } catch (emailErr) {
+      logger.error('Failed to send registration verification email', {
+        email: normalizedEmail,
+        error: emailErr.message,
+        code: emailErr.code,
+        command: emailErr.command,
+      });
+      return res.status(500).json({ error: 'Could not send verification email. Please check SMTP configuration.' });
+    }
+
+    res.status(201).json({
+      message: `Verification link sent to ${normalizedEmail}. Check your inbox to verify your email, then await administrator approval.`,
+      email: normalizedEmail,
+      status: 'pending_verification',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Verify email address from registration link -> moves account to pending_approval and notifies admins
+router.post('/verify-email', authLimiter, async (req, res, next) => {
+  try {
+    const { token } = req.body || {};
+    if (!token) {
+      return res.status(400).json({ error: 'Verification token is required' });
+    }
+
+    const tokenHash = hashToken(token);
+    const tokenRes = await query(
+      `SELECT t.id AS token_id, t.user_id, u.name, u.email, u.role, u.status, u.is_active
+       FROM auth_tokens t
+       JOIN users u ON u.id = t.user_id
+       WHERE t.type = 'email_verification' AND t.token_hash = $1 AND t.used_at IS NULL AND t.expires_at > NOW()`,
+      [tokenHash]
+    );
+    const row = tokenRes.rows[0];
+    if (!row) {
+      return res.status(400).json({ error: 'This verification link is invalid or has expired.' });
+    }
+    if (row.is_active === false || row.status === 'suspended') {
+      return res.status(403).json({ error: 'This account has been suspended.' });
+    }
+
+    await query(
+      `UPDATE users SET status = 'pending_approval', is_active = TRUE WHERE id = $1`,
+      [row.user_id]
+    );
+    await query('UPDATE auth_tokens SET used_at = NOW() WHERE id = $1', [row.token_id]);
+
+    // Notify active admins (or fallback ADMIN_EMAIL) that a new team member is awaiting approval
+    try {
+      const adminRes = await query(
+        "SELECT email FROM users WHERE role = 'admin' AND is_active = TRUE AND status = 'active'"
+      );
+      const recipients = adminRes.rows.map((r) => r.email).filter(Boolean);
+      if (recipients.length === 0 && emailConfig.adminEmail) {
+        recipients.push(emailConfig.adminEmail);
+      }
+      if (recipients.length > 0) {
+        const portalUrl = getAdminBaseUrl(req);
+        await sendEmail({
+          to: recipients.join(', '),
+          subject: `New team registration awaiting approval: ${row.name}`,
+          html: renderAuthEmail({
+            badge: 'Approval Required',
+            title: 'New team member verified their email',
+            intro: `${row.name} (${row.email}) has registered and verified their email address. Open Team Management to approve or reject their access.`,
+            details: [
+              { label: 'Applicant', value: row.name },
+              { label: 'Email', value: row.email },
+              { label: 'Requested Role', value: formatRoleLabel(row.role) },
+            ],
+            ctaLabel: 'Review in Team Management',
+            ctaUrl: portalUrl,
+            footerNote: 'No access is granted until an administrator approves this account.',
+          }),
+          text: `${row.name} (${row.email}) registered for Kraft Your Trip (${formatRoleLabel(row.role)}) and verified their email.\nReview and approve in Team Management: ${portalUrl}`,
+        });
+      }
+    } catch (notifyErr) {
+      logger.warn('Could not send admin approval notification email', { error: notifyErr.message });
+    }
+
+    res.json({
+      message: 'Email verified! Your account is now awaiting administrator approval.',
+      email: row.email,
+      status: 'pending_approval',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Admin-only SMTP diagnostic & test email endpoint
+router.post('/test-email', requirePermission('manage:users'), async (req, res) => {
+  const { to } = req.body || {};
+  const target = (typeof to === 'string' && to.trim()) ? to.trim().toLowerCase() : (req.user?.email || emailConfig.adminEmail);
+  const emailCheck = validateEmail(target);
+  if (!emailCheck.isValid) {
+    return res.status(400).json({ ok: false, error: 'Valid recipient email is required' });
+  }
+
+  const diagnostics = getSmtpDiagnostics();
+  const verified = await verifyConnection();
+  if (!verified) {
+    return res.status(503).json({
+      ok: false,
+      error: 'SMTP connection verification failed. Check GOOGLE_SMTP_HOST, GOOGLE_SMTP_PORT, GOOGLE_SMTP_USER, and GOOGLE_SMTP_PASSWORD.',
+      diagnostics,
+    });
+  }
+
+  try {
+    const info = await sendEmail({
+      to: target,
+      subject: 'Kraft Your Trip — SMTP Delivery Test',
+      html: renderAuthEmail({
+        badge: 'SMTP Diagnostic',
+        title: 'SMTP service is active',
+        intro: 'This is a live test email from your Kraft Your Trip Agency Portal backend confirming that SMTP delivery is working.',
+        details: [
+          { label: 'Recipient', value: target },
+          { label: 'SMTP Host', value: `${diagnostics.host}:${diagnostics.port}`, mono: true },
+          { label: 'SMTP User', value: diagnostics.user || 'Unset', mono: true },
+          { label: 'From Address', value: diagnostics.fromEmail || 'Unset', mono: true },
+        ],
+        ctaLabel: 'Open Agency Portal',
+        ctaUrl: getAdminBaseUrl(req),
+      }),
+      text: `Kraft Your Trip SMTP service is active.\nRecipient: ${target}\nHost: ${diagnostics.host}:${diagnostics.port}`,
+    });
+
+    return res.json({
+      ok: true,
+      message: `Test email sent to ${target}`,
+      messageId: info.messageId,
+      diagnostics,
+    });
+  } catch (err) {
+    return res.status(500).json({
+      ok: false,
+      error: err.message || 'SMTP send failed',
+      code: err.code || null,
+      diagnostics,
+    });
   }
 });
 

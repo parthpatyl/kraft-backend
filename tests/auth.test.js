@@ -365,4 +365,53 @@ describe('Auth API Routes', () => {
       expect(sanitizeBaseUrl('http://localhost:5174', 'https://ogh0e805f3.c37.airoapp.ai')).toBe('https://ogh0e805f3.c37.airoapp.ai');
     });
   });
+
+  describe('Self-Registration & Email Verification Flow', () => {
+    it('POST /api/auth/register creates pending_verification user and sends verification email', async () => {
+      query
+        .mockResolvedValueOnce({ rows: [] }) // no existing user
+        .mockResolvedValueOnce({ rows: [{ id: 42 }] }) // insert user
+        .mockResolvedValueOnce({ rows: [] }) // invalidate prior tokens
+        .mockResolvedValueOnce({ rows: [] }); // insert verification token
+
+      const res = await request(app)
+        .post('/api/auth/register')
+        .send({ name: 'Parth Employee', email: 'parthpatyl@gmail.com', password: 'Password123', requestedRole: 'sales' });
+
+      expect(res.status).toBe(201);
+      expect(res.body.status).toBe('pending_verification');
+      expect(res.body.email).toBe('parthpatyl@gmail.com');
+    });
+
+    it('POST /api/auth/verify-email moves user to pending_approval and notifies admins', async () => {
+      query
+        .mockResolvedValueOnce({
+          rows: [{ token_id: 9, user_id: 42, name: 'Parth Employee', email: 'parthpatyl@gmail.com', role: 'sales', status: 'pending_verification', is_active: true }]
+        })
+        .mockResolvedValueOnce({ rows: [] }) // update user status -> pending_approval
+        .mockResolvedValueOnce({ rows: [] }) // mark token used
+        .mockResolvedValueOnce({ rows: [{ email: 'parthpatyl@gmail.com' }] }); // active admins
+
+      const res = await request(app)
+        .post('/api/auth/verify-email')
+        .send({ token: 'valid-verify-tok' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.status).toBe('pending_approval');
+    });
+
+    it('POST /api/auth/login blocks pending_approval users with PENDING_APPROVAL', async () => {
+      const hash = await bcrypt.hash('Password123', 10);
+      query.mockResolvedValueOnce({
+        rows: [{ id: 42, name: 'Parth Employee', email: 'parthpatyl@gmail.com', role: 'sales', password_hash: hash, is_active: true, status: 'pending_approval' }]
+      });
+
+      const res = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'parthpatyl@gmail.com', password: 'Password123', portalMode: 'employee' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('PENDING_APPROVAL');
+    });
+  });
 });
