@@ -284,15 +284,12 @@ describe('Auth API Routes', () => {
 
   describe('First-Time Admin Setup & Config', () => {
     it('GET /api/auth/config reports needsAdminSetup: true when 0 active admins exist', async () => {
-      process.env.ADMIN_SETUP_KEY = 'bootstrap-key-123';
       query.mockResolvedValueOnce({ rows: [{ cnt: 0 }] });
 
       const res = await request(app).get('/api/auth/config');
       expect(res.status).toBe(200);
       expect(res.body.dbConnected).toBe(true);
       expect(res.body.needsAdminSetup).toBe(true);
-      expect(res.body.setupMode).toBe('key');
-      delete process.env.ADMIN_SETUP_KEY;
     });
 
     it('POST /api/auth/admin-setup locks with 403 when an admin already exists', async () => {
@@ -302,14 +299,12 @@ describe('Auth API Routes', () => {
         name: 'Rogue Admin',
         email: 'rogue@kraft.com',
         password: 'Password1',
-        setupKey: 'anything',
       });
       expect(res.status).toBe(403);
       expect(res.body.error).toMatch(/already exists/i);
     });
 
-    it('POST /api/auth/admin-setup creates first admin when setupKey matches and 0 admins exist', async () => {
-      process.env.ADMIN_SETUP_KEY = 'my-setup-secret';
+    it('POST /api/auth/admin-setup creates first admin when 0 admins exist', async () => {
       query
         .mockResolvedValueOnce({ rows: [{ cnt: 0 }] }) // admin count
         .mockResolvedValueOnce({ rows: [] }) // duplicate email check
@@ -320,9 +315,7 @@ describe('Auth API Routes', () => {
         name: 'Founder',
         email: 'founder@kraft.com',
         password: 'Password1',
-        setupKey: 'my-setup-secret',
       });
-      delete process.env.ADMIN_SETUP_KEY;
 
       expect(res.status).toBe(201);
       expect(res.body.user.role).toBe('admin');
