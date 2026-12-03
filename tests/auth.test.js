@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import app from '../server.js';
 import { query } from '../db/index.js';
 import { hashToken, __resetGoogleJwksCacheForTests } from '../src/utils/authSession.js';
+import { sanitizeBaseUrl } from '../src/utils/authEmails.js';
 
 vi.mock('../db/index.js', () => ({
   query: vi.fn(),
@@ -354,6 +355,14 @@ describe('Auth API Routes', () => {
       const res = await request(app).post('/api/auth/confirm-email-change').send({ token: 'email-chg-tok' });
       expect(res.status).toBe(200);
       expect(res.body.email).toBe('new@kraft.com');
+    });
+  });
+
+  describe('Admin URL Sanitization', () => {
+    it('strips accidental KEY= prefixes and ensures https://', () => {
+      expect(sanitizeBaseUrl('ALLOWED_ORIGINS=agency.kraftyourtrip.com')).toBe('https://agency.kraftyourtrip.com');
+      expect(sanitizeBaseUrl('https://ogh0e805f3.c37.airoapp.ai/')).toBe('https://ogh0e805f3.c37.airoapp.ai');
+      expect(sanitizeBaseUrl('http://localhost:5174', 'https://ogh0e805f3.c37.airoapp.ai')).toBe('https://ogh0e805f3.c37.airoapp.ai');
     });
   });
 });

@@ -21,6 +21,7 @@ import {
   verifyGoogleIdToken,
 } from '../src/utils/authSession.js';
 import {
+  getAdminBaseUrl,
   renderAuthEmail,
   sendAccountActivatedEmail,
   sendNewDeviceAlertEmail,
@@ -36,10 +37,6 @@ async function getActiveAdminCount() {
     "SELECT COUNT(*)::int AS cnt FROM users WHERE role = 'admin' AND is_active = TRUE AND status != 'suspended'"
   );
   return countRes?.rows?.[0]?.cnt ?? 0;
-}
-
-function getAdminBaseUrl() {
-  return (emailConfig.adminUrl || 'http://localhost:5174').replace(/\/+$/, '');
 }
 
 // Public auth configuration (Google SSO, DB health, and First-Time Admin Setup status)
@@ -480,7 +477,7 @@ router.post('/forgot-password', authLimiter, async (req, res, next) => {
       maxAttempts: 1,
     });
 
-    const resetUrl = `${getAdminBaseUrl()}/?reset_token=${rawToken}`;
+    const resetUrl = `${getAdminBaseUrl(req)}/?reset_token=${rawToken}`;
     try {
       await sendEmail({
         to: user.email,
@@ -854,7 +851,7 @@ router.post('/request-email-change', requireAuth, async (req, res, next) => {
       metadata: { newEmail: normalizedNewEmail },
     });
 
-    const confirmUrl = `${getAdminBaseUrl()}/?email_change_token=${rawToken}`;
+    const confirmUrl = `${getAdminBaseUrl(req)}/?email_change_token=${rawToken}`;
     try {
       await sendEmail({
         to: normalizedNewEmail,
