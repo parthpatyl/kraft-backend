@@ -53,41 +53,95 @@ export function getAdminBaseUrl(req = null) {
   return sanitizeBaseUrl(emailConfig.adminUrl, origin);
 }
 
-export function renderAuthEmail({ badge, title, intro, details = [], ctaLabel, ctaUrl, footerNote }) {
+export function renderAuthEmail({
+  badge,
+  title,
+  intro,
+  details = [],
+  highlightCode,
+  ctaLabel,
+  ctaUrl,
+  secondaryCtaLabel,
+  secondaryCtaUrl,
+  footerNote,
+  portalTag = 'Operations Portal',
+}) {
   const detailRows = details
     .map(
-      ({ label, value, mono }) => `
+      ({ label, value, mono }, idx) => `
         <tr>
-          <td style="padding: 7px 0; color: #78716c; font-size: 13px; width: 130px; vertical-align: top;">${label}</td>
-          <td style="padding: 7px 0; color: #1c1917; font-size: 13px; font-weight: 600; ${mono ? 'font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' : ''}">${value}</td>
+          <td style="padding: 10px 16px; color: #78716c; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; width: 36%; vertical-align: top; ${idx < details.length - 1 ? 'border-bottom: 1px solid #e7e5e4;' : ''}">${label}</td>
+          <td style="padding: 10px 16px; color: #1c1917; font-size: 13px; font-weight: 600; ${idx < details.length - 1 ? 'border-bottom: 1px solid #e7e5e4;' : ''} ${mono ? 'font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' : ''}">${value}</td>
         </tr>`
     )
     .join('');
 
   return `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px 24px; border: 1px solid #e7e5e4; border-radius: 16px; background-color: #ffffff; color: #1c1917;">
-      <div style="margin-bottom: 20px;">
-        <span style="display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #b45309; background-color: #fef3c7; padding: 4px 10px; border-radius: 6px;">${badge}</span>
-        <h2 style="color: #1c1917; margin: 12px 0 8px 0; font-size: 21px; font-weight: 700; letter-spacing: -0.02em;">${title}</h2>
-        <p style="color: #57534e; font-size: 14px; margin: 0; line-height: 1.55;">${intro}</p>
-      </div>
-      ${
-        details.length > 0
-          ? `<div style="background-color: #fafaf9; border: 1px solid #e7e5e4; border-radius: 12px; padding: 14px 18px; margin-bottom: 22px;">
-              <table style="width: 100%; border-collapse: collapse;">${detailRows}</table>
-            </div>`
-          : ''
-      }
-      ${
-        ctaLabel && ctaUrl
-          ? `<a href="${ctaUrl}" style="display: inline-block; background-color: #1c1917; color: #ffffff; padding: 11px 22px; border-radius: 10px; text-decoration: none; font-weight: 700; font-size: 13px;">${ctaLabel} &rarr;</a>`
-          : ''
-      }
-      ${
-        footerNote
-          ? `<p style="color: #78716c; font-size: 12px; line-height: 1.5; margin: 20px 0 0 0;">${footerNote}</p>`
-          : ''
-      }
+    <div style="margin: 0; padding: 24px 12px; background-color: #f5f5f4;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border: 1px solid #d6d3d1; border-collapse: collapse; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #1c1917;">
+        <tr>
+          <td style="background-color: #1c1917; padding: 20px 28px; border-bottom: 3px solid #b45309;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="font-size: 13px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase; color: #ffffff;">
+                  KRAFT YOUR TRIP
+                </td>
+                <td align="right" style="font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: #d6d3d1;">
+                  ${portalTag}
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding: 32px 28px;">
+            <div style="display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: #92400e; background-color: #fef3c7; border: 1px solid #f59e0b; padding: 4px 10px; margin-bottom: 16px;">${badge}</div>
+            <h2 style="color: #111827; margin: 0 0 12px 0; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em;">${title}</h2>
+            <p style="color: #44403c; font-size: 14px; margin: 0 0 22px 0; line-height: 1.65;">${intro}</p>
+            ${
+              highlightCode
+                ? `<div style="background-color: #fafaf9; border: 1px solid #e7e5e4; border-left: 3px solid #1c1917; padding: 18px; text-align: center; margin-bottom: 24px;">
+                    <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 800; letter-spacing: 0.25em; color: #1c1917;">${highlightCode}</span>
+                  </div>`
+                : ''
+            }
+            ${
+              details.length > 0
+                ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color: #fafaf9; border: 1px solid #e7e5e4; border-left: 3px solid #1c1917; margin-bottom: 24px; border-collapse: collapse;">${detailRows}</table>`
+                : ''
+            }
+            ${
+              ctaLabel && ctaUrl
+                ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin: 0 0 22px 0;">
+                    <tr>
+                      <td style="background-color: #1c1917;">
+                        <a href="${ctaUrl}" style="display: inline-block; padding: 13px 26px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #ffffff; text-decoration: none;">${ctaLabel} &rarr;</a>
+                      </td>
+                      ${
+                        secondaryCtaLabel && secondaryCtaUrl
+                          ? `<td style="width: 10px;"></td>
+                             <td style="background-color: #b45309;">
+                               <a href="${secondaryCtaUrl}" style="display: inline-block; padding: 13px 22px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #ffffff; text-decoration: none;">${secondaryCtaLabel}</a>
+                             </td>`
+                          : ''
+                      }
+                    </tr>
+                  </table>`
+                : ''
+            }
+            ${
+              footerNote
+                ? `<p style="color: #78716c; font-size: 12px; line-height: 1.6; margin: 0; padding-top: 16px; border-top: 1px solid #e7e5e4;">${footerNote}</p>`
+                : ''
+            }
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color: #fafaf9; border-top: 1px solid #e7e5e4; padding: 16px 28px; font-size: 11px; color: #78716c;">
+            Kraft Your Trip &bull; Internal Security &amp; Operations &bull; info@kraftyourtrip.com
+          </td>
+        </tr>
+      </table>
     </div>
   `;
 }
