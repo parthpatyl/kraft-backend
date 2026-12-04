@@ -7,6 +7,7 @@ import { roleHas } from '../middleware/permissions.js';
 import { notifyAll } from '../middleware/notify.js';
 import { processEnquiryEmails } from '../src/services/emailQueue.js';
 import { sendEmail } from '../src/services/emailService.js';
+import { renderAuthEmail } from '../src/utils/authEmails.js';
 import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
@@ -1015,44 +1016,25 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       sendEmail({
         to: adminRecipient,
         subject: `New Booking Inquiry: ${name.trim()} - ${packageNameSelected}`,
-        html: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e7e5e4; border-radius: 16px; background-color: #ffffff;">
-            <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.15em; color: #b45309; background-color: #fef3c7; padding: 4px 10px; border-radius: 6px;">New Booking Inquiry</span>
-            <h2 style="color: #1c1917; margin: 12px 0 4px 0; font-size: 20px; font-weight: 700;">${packageNameSelected}</h2>
-            <p style="color: #78716c; font-size: 13px; margin: 0 0 18px 0;">Reference: <strong>${bookingId}</strong></p>
-
-            <div style="background-color: #fafaf9; border: 1px solid #e7e5e4; border-radius: 12px; padding: 18px; margin-bottom: 20px;">
-              <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
-                <tr>
-                  <td style="padding: 6px 0; color: #78716c; width: 120px;">Client:</td>
-                  <td style="padding: 6px 0; color: #1c1917; font-weight: 700;">${name.trim()}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #78716c;">Email:</td>
-                  <td style="padding: 6px 0; color: #1c1917;"><a href="mailto:${email}" style="color: #d97706; text-decoration: none; font-weight: 600;">${email}</a></td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #78716c;">Phone:</td>
-                  <td style="padding: 6px 0; color: #1c1917; font-weight: 600;"><a href="tel:${cleanPhone}" style="color: #1c1917; text-decoration: none;">${cleanPhone}</a></td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #78716c;">Guests / Dates:</td>
-                  <td style="padding: 6px 0; color: #1c1917;">${guestCount} Guests &bull; Date: ${startDate || 'Flexible'}</td>
-                </tr>
-                <tr>
-                  <td style="padding: 6px 0; color: #78716c;">Amount:</td>
-                  <td style="padding: 6px 0; color: #1c1917; font-weight: 700; color: #b45309;">₹${netAmount.toLocaleString('en-IN')}</td>
-                </tr>
-                ${notes ? `<tr><td style="padding: 6px 0; color: #78716c;">Special Notes:</td><td style="padding: 6px 0; color: #57534e;">${notes}</td></tr>` : ''}
-              </table>
-            </div>
-
-            <div>
-              <a href="${waLink}" style="display: inline-block; background-color: #16a34a; color: #ffffff; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 700; font-size: 13px;">Open in WhatsApp &rarr;</a>
-              <a href="${emailConfig.adminUrl || 'http://localhost:5174'}" style="display: inline-block; background-color: #d97706; color: #ffffff; padding: 10px 18px; border-radius: 8px; text-decoration: none; font-weight: 700; font-size: 13px; margin-left: 8px;">View in Portal</a>
-            </div>
-          </div>
-        `,
+        html: renderAuthEmail({
+          badge: 'New Booking Inquiry',
+          title: packageNameSelected,
+          intro: `A new online booking inquiry (${bookingId}) has been submitted by ${name.trim()}.`,
+          details: [
+            { label: 'Reference ID', value: bookingId, mono: true },
+            { label: 'Client Name', value: name.trim() },
+            { label: 'Client Email', value: `<a href="mailto:${email}" style="color: #b45309; text-decoration: none;">${email}</a>` },
+            { label: 'Phone', value: `<a href="tel:${cleanPhone}" style="color: #1c1917; text-decoration: none;">${cleanPhone}</a>`, mono: true },
+            { label: 'Guests / Date', value: `${guestCount} Guests &bull; ${startDate || 'Flexible'}` },
+            { label: 'Net Amount', value: `₹${netAmount.toLocaleString('en-IN')}` },
+            ...(notes ? [{ label: 'Special Notes', value: notes }] : []),
+          ],
+          ctaLabel: 'View in Portal',
+          ctaUrl: emailConfig.adminUrl || 'http://localhost:5174',
+          secondaryCtaLabel: 'Open in WhatsApp',
+          secondaryCtaUrl: waLink,
+          footerNote: 'Respond promptly to confirm availability and share a tailored itinerary.',
+        }),
         text: `New booking inquiry from ${name.trim()} (${email}, ${cleanPhone}) for ${packageNameSelected}. Booking ID: ${bookingId}. Guests: ${guestCount}. Value: ₹${netAmount}.`
       }).catch(err => {
         logger.warn('Direct SMTP admin alert failed', { error: err.message });

@@ -341,17 +341,13 @@ router.post('/otp/request', authLimiter, async (req, res, next) => {
       await sendEmail({
         to: user.email,
         subject: `${code} is your Kraft Your Trip sign-in code`,
-        html: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e7e5e4; border-radius: 16px; background: #ffffff;">
-            <p style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: #b45309; margin: 0 0 8px 0;">Agency Portal Sign-In</p>
-            <h2 style="color: #1c1917; font-size: 20px; margin: 0 0 12px 0;">Your one-time sign-in code</h2>
-            <p style="color: #57534e; font-size: 14px; line-height: 1.5; margin: 0 0 20px 0;">Hi ${user.name}, enter this 6-digit code to sign in to the Kraft Your Trip dashboard. It expires in 10 minutes.</p>
-            <div style="background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 12px; padding: 18px; text-align: center; margin-bottom: 20px;">
-              <span style="font-family: monospace; font-size: 30px; font-weight: 800; letter-spacing: 0.25em; color: #1c1917;">${code}</span>
-            </div>
-            <p style="color: #78716c; font-size: 12px; margin: 0;">If you did not request this code, you can safely ignore this email.</p>
-          </div>
-        `,
+        html: renderAuthEmail({
+          badge: 'Agency Portal Sign-In',
+          title: 'Your one-time sign-in code',
+          intro: `Dear ${user.name}, enter this 6-digit verification code to sign in to the Kraft Your Trip operations portal. It expires in 10 minutes.`,
+          highlightCode: code,
+          footerNote: 'If you did not request this code, no action is required and you may safely ignore this email.',
+        }),
         text: `Hi ${user.name},\n\nYour Kraft Your Trip sign-in code is: ${code}\n\nThis code expires in 10 minutes.`,
       });
     } catch (emailErr) {
@@ -486,15 +482,18 @@ router.post('/forgot-password', authLimiter, async (req, res, next) => {
       await sendEmail({
         to: user.email,
         subject: 'Reset your Kraft Your Trip password',
-        html: `
-          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 540px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e7e5e4; border-radius: 16px; background: #ffffff;">
-            <p style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.14em; color: #b45309; margin: 0 0 8px 0;">Password Reset</p>
-            <h2 style="color: #1c1917; font-size: 20px; margin: 0 0 12px 0;">Reset your portal password</h2>
-            <p style="color: #57534e; font-size: 14px; line-height: 1.5; margin: 0 0 22px 0;">Hi ${user.name}, click the button below to choose a new password for your Kraft Your Trip account. This link expires in 1 hour.</p>
-            <a href="${resetUrl}" style="display: inline-block; background: #d97706; color: #ffffff; padding: 12px 24px; border-radius: 10px; text-decoration: none; font-weight: 700; font-size: 13px;">Set New Password &rarr;</a>
-            <p style="color: #78716c; font-size: 12px; margin: 20px 0 0 0;">If you did not request a password reset, you can safely ignore this email.</p>
-          </div>
-        `,
+        html: renderAuthEmail({
+          badge: 'Password Reset',
+          title: 'Reset your portal password',
+          intro: `Dear ${user.name}, click below to choose a new password for your Kraft Your Trip account. This single-use link expires in 1 hour.`,
+          details: [
+            { label: 'Account Email', value: user.email },
+            { label: 'Link Validity', value: '1 Hour (Single Use)' },
+          ],
+          ctaLabel: 'Set New Password',
+          ctaUrl: resetUrl,
+          footerNote: 'If you did not request a password reset, no action is required and your password remains unchanged.',
+        }),
         text: `Hi ${user.name},\n\nReset your password using this link (valid for 1 hour):\n${resetUrl}\n\nIf you did not request this, ignore this email.`,
       });
     } catch (emailErr) {

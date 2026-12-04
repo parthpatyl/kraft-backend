@@ -11,7 +11,7 @@ import {
   revokeAllUserSessions,
   validatePasswordPolicy,
 } from '../src/utils/authSession.js';
-import { getAdminBaseUrl, sendAccountActivatedEmail } from '../src/utils/authEmails.js';
+import { getAdminBaseUrl, renderAuthEmail, sendAccountActivatedEmail } from '../src/utils/authEmails.js';
 
 const router = Router();
 
@@ -22,25 +22,19 @@ async function sendInviteEmail({ name, email, role, inviteUrl }) {
   await sendEmail({
     to: email,
     subject: 'You are invited to Kraft Your Trip Agency Portal',
-    html: `
-      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 32px 24px; border: 1px solid #e7e5e4; border-radius: 16px; background-color: #ffffff;">
-        <div style="margin-bottom: 24px;">
-          <span style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.15em; color: #b45309; background-color: #fef3c7; padding: 4px 10px; border-radius: 6px;">Team Invitation</span>
-          <h2 style="color: #1c1917; margin: 12px 0 6px 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em;">Welcome to the Team, ${name}!</h2>
-          <p style="color: #78716c; font-size: 14px; margin: 0; line-height: 1.5;">You have been invited to join the Kraft Your Trip Agency Portal as <strong style="color: #1c1917; text-transform: capitalize;">${role}</strong>.</p>
-        </div>
-
-        <div style="background-color: #fafaf9; border: 1px solid #e7e5e4; border-radius: 12px; padding: 18px; margin-bottom: 24px; font-size: 13px; color: #57534e;">
-          Click below to set your own password or link your Google account. For your security, this invitation link expires in 48 hours.
-        </div>
-
-        <a href="${inviteUrl}" style="display: inline-block; background-color: #d97706; color: #ffffff; padding: 12px 24px; border-radius: 10px; text-decoration: none; font-weight: 700; font-size: 13px; letter-spacing: 0.02em;">Accept Invitation &amp; Set Up Account &rarr;</a>
-
-        <p style="color: #a8a29e; font-size: 11px; margin-top: 22px; word-break: break-all;">
-          If the button does not work, copy this link: ${inviteUrl}
-        </p>
-      </div>
-    `,
+    html: renderAuthEmail({
+      badge: 'Team Invitation',
+      title: `Welcome to the Team, ${name}`,
+      intro: `You have been invited to join the Kraft Your Trip Agency Portal. Click below to set your password or link your Google account.`,
+      details: [
+        { label: 'Account Email', value: email },
+        { label: 'Assigned Role', value: role },
+        { label: 'Link Validity', value: '48 Hours (Single Use)' },
+      ],
+      ctaLabel: 'Accept Invitation & Set Up Account',
+      ctaUrl: inviteUrl,
+      footerNote: `If the button does not work, copy this link into your browser: ${inviteUrl}`,
+    }),
     text: `Welcome to Kraft Your Trip, ${name}!\n\nYou have been invited as ${role}.\nAccept your invitation and set up your account (link valid for 48 hours):\n${inviteUrl}`,
   });
 }

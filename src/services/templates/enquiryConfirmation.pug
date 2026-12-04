@@ -1,28 +1,39 @@
 extends layouts/base.pug
 
 block content
-  h2(style="margin:0 0 16px;color:#1a1a2e;font-size:20px;font-weight:600;") Thank You, #{enquiry.name}!
-  p(style="margin:0 0 16px;color:#4a5568;font-size:15px;line-height:1.6;")
-    | Your travel enquiry has been received successfully. Our team will review your requirements and get back to you within 24 hours.
+  p(style="margin:0 0 8px 0;font-size:12px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:#9a5b13;") Enquiry Received
+  h2(style="margin:0 0 16px 0;font-family:Georgia,'Times New Roman',serif;font-size:24px;font-weight:400;line-height:1.3;color:#1c1917;")
+    | Thank you, #{enquiry.name} &mdash; we&rsquo;re crafting your journey.
+  p(style="margin:0 0 22px 0;color:#57534e;font-size:15px;line-height:1.7;")
+    | We&rsquo;re delighted to receive your travel enquiry. One of our destination specialists is already reviewing your preferences and will reach out personally within <strong>24 hours</strong> with tailored recommendations.
 
-  div(style="background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:20px;margin:20px 0;")
-    h3(style="margin:0 0 16px;color:#1a1a2e;font-size:16px;font-weight:600;") Enquiry Summary
-    table(role="presentation" width="100%" cellpadding="0" cellspacing="0")
-      tr
-        td(style="padding:8px 0;color:#718096;font-size:14px;") Enquiry ID
-        td(style="padding:8px 0;color:#1a1a2e;font-size:14px;font-weight:600;text-align:right;") #{enquiry.id}
-      tr
-        td(style="padding:8px 0;color:#718096;font-size:14px;border-top:1px solid #e2e8f0;") Destination
-        td(style="padding:8px 0;color:#1a1a2e;font-size:14px;font-weight:600;text-align:right;border-top:1px solid #e2e8f0;") #{enquiry.destination}
-      tr
-        td(style="padding:8px 0;color:#718096;font-size:14px;border-top:1px solid #e2e8f0;") Travel Date
-        td(style="padding:8px 0;color:#1a1a2e;font-size:14px;font-weight:600;text-align:right;border-top:1px solid #e2e8f0;") #{enquiry.travelDate}
-      tr
-        td(style="padding:8px 0;color:#718096;font-size:14px;border-top:1px solid #e2e8f0;") Guests
-        td(style="padding:8px 0;color:#1a1a2e;font-size:14px;font-weight:600;text-align:right;border-top:1px solid #e2e8f0;") #{enquiry.guests}
+  table(role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#faf6ee;border:1px solid #e6dccb;margin:0 0 24px 0;border-collapse:collapse;")
+    tr
+      td(colspan="2" style="padding:12px 18px;background-color:#f3ead8;border-bottom:1px solid #e6dccb;font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;color:#78350f;") Your Trip Summary
+    tr
+      td(style="padding:11px 18px;color:#78716c;font-size:13px;border-bottom:1px solid #ece3d3;width:40%;") Reference ID
+      td(style="padding:11px 18px;color:#1c1917;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #ece3d3;") #{enquiry.id}
+    tr
+      td(style="padding:11px 18px;color:#78716c;font-size:13px;border-bottom:1px solid #ece3d3;") Destination
+      td(style="padding:11px 18px;color:#1c1917;font-size:13px;font-weight:700;text-align:right;border-bottom:1px solid #ece3d3;") #{enquiry.destination}
+    tr
+      td(style="padding:11px 18px;color:#78716c;font-size:13px;border-bottom:1px solid #ece3d3;") Preferred Date
+      td(style="padding:11px 18px;color:#1c1917;font-size:13px;font-weight:600;text-align:right;border-bottom:1px solid #ece3d3;") #{enquiry.travelDate || 'Flexible'}
+    tr
+      td(style="padding:11px 18px;color:#78716c;font-size:13px;") Travellers
+      td(style="padding:11px 18px;color:#1c1917;font-size:13px;font-weight:600;text-align:right;") #{enquiry.guests}
 
-  div(style="margin:28px 0;")
-    a(href=`${appUrl}/enquiry/${enquiry.id}` style="display:inline-block;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);color:#ffffff;text-decoration:none;padding:12px 28px;border-radius:6px;font-size:15px;font-weight:600;") View Enquiry Details
+  div(style="border-left:3px solid #9a5b13;padding:4px 0 4px 16px;margin-bottom:26px;")
+    p(style="margin:0 0 6px 0;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#9a5b13;") What happens next
+    p(style="margin:0;font-size:14px;line-height:1.6;color:#57534e;")
+      | Your specialist will prepare a bespoke day-by-day itinerary, handpicked stays, and transparent pricing &mdash; with zero obligation until every detail feels right.
 
-  p(style="margin:16px 0 0;color:#4a5568;font-size:14px;line-height:1.6;")
-    | In the meantime, feel free to explore our website for travel inspiration or contact us directly if you have any questions.
+  table(role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 26px 0;")
+    tr
+      td(style="background-color:#9a5b13;")
+        a(href=`${appUrl}` style="display:inline-block;padding:13px 28px;font-size:13px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#ffffff;text-decoration:none;") Explore More Destinations &rarr;
+
+  p(style="margin:0;color:#57534e;font-size:14px;line-height:1.65;")
+    | Warm regards,
+    br
+    strong(style="color:#1c1917;") The Kraft Your Trip Concierge Team

@@ -113,23 +113,13 @@ emailQueue.process('admin-notification', async (job) => {
 });
 
 export async function processEnquiryEmails(enquiry) {
-  const customerSubject = `Enquiry Confirmation #${enquiry.id} - Kraft Your Trip`;
+  const customerSubject = `Thank you for your travel enquiry #${enquiry.id} - Kraft Your Trip`;
   const adminSubject = `[NEW ENQUIRY] ${enquiry.destination} - ${enquiry.name}`;
 
   const customerHtml = renderTemplate('enquiryConfirmation', {
     enquiry,
     appUrl: emailConfig.appUrl,
     year: new Date().getFullYear(),
-  });
-
-  await emailQueue.add('customer-confirmation', {
-    type: 'customer-confirmation',
-    to: enquiry.email,
-    subject: customerSubject,
-    html: customerHtml,
-    enquiryId: enquiry.id,
-  }, {
-    priority: 2,
   });
 
   const adminHtml = renderTemplate('enquiryNotification', {
@@ -139,23 +129,48 @@ export async function processEnquiryEmails(enquiry) {
     year: new Date().getFullYear(),
   });
 
-  await emailQueue.add('admin-notification', {
-    type: 'admin-notification',
-    to: emailConfig.adminEmail,
-    subject: adminSubject,
-    html: adminHtml,
-    replyTo: enquiry.email,
-    priority: 'high',
-    enquiryId: enquiry.id,
-  }, {
-    priority: 1,
-  });
+  try {
+    await withTimeout(
+      Promise.all([
+        emailQueue.add('customer-confirmation', {
+          type: 'customer-confirmation',
+          to: enquiry.email,
+          subject: customerSubject,
+          html: customerHtml,
+          enquiryId: enquiry.id,
+        }, { priority: 2 }),
+        emailQueue.add('admin-notification', {
+          type: 'admin-notification',
+          to: emailConfig.adminEmail,
+          subject: adminSubject,
+          html: adminHtml,
+          replyTo: enquiry.email,
+          priority: 'high',
+          enquiryId: enquiry.id,
+        }, { priority: 1 }),
+      ]),
+      REDIS_TIMEOUT_MS,
+      'Redis: enqueue enquiry emails'
+    );
 
-  logger.info('Enquiry Emails Queued', {
-    enquiryId: enquiry.id,
-    customerEmail: enquiry.email,
-    adminEmail: emailConfig.adminEmail,
-  });
+    logger.info('Enquiry Emails Queued', {
+      enquiryId: enquiry.id,
+      customerEmail: enquiry.email,
+      adminEmail: emailConfig.adminEmail,
+    });
+  } catch (queueErr) {
+    logger.warn('Redis email queue unavailable, sending customer confirmation directly', {
+      enquiryId: enquiry.id,
+      error: queueErr.message,
+    });
+
+    await sendEmail({
+      to: enquiry.email,
+      subject: customerSubject,
+      html: customerHtml,
+      text: `Dear ${enquiry.name},\n\nThank you for your travel enquiry (#${enquiry.id}) for ${enquiry.destination}. Our specialist will reach out within 24 hours.\n\nWarm regards,\nThe Kraft Your Trip Concierge Team`,
+    });
+  }
 }
 
 export async function getQueueStats() {
