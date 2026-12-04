@@ -13,8 +13,8 @@ export const initialPackages = [
     ctaBadge: 'Guaranteed Departure',
     isBespoke: false,
     slots: { booked: 6, total: 20 },
-    cardImage: '/assets/unsplash-swiss-alps.webp',
-    heroImage: '/assets/unsplash-swiss-alps.webp',
+    cardImage: '',
+    heroImage: '',
     description: 'Experience the magic of the Swiss Alps with panoramic rail journeys, glacier excursions to Jungfraujoch and Mount Titlis, and picturesque lakeside stays in Lucerne and Interlaken.',
     highlights: [
       'Top of Europe — Jungfraujoch Sphinx Observatory at 3,454m',
@@ -65,8 +65,8 @@ export const initialPackages = [
     ctaBadge: 'Filling Fast',
     isBespoke: false,
     slots: { booked: 3, total: 15 },
-    cardImage: '/assets/unsplash-pkg-card.webp',
-    heroImage: '/assets/unsplash-pkg-hero.webp',
+    cardImage: '',
+    heroImage: '',
     description: 'Vietnam is a Southeast Asian country known for its rich history, diverse culture, and stunning landscapes. Experience Hanoi, Da Nang Golden Bridge, and an overnight luxury cruise on Ha Long Bay.',
     highlights: [
       'Main and Internal Flights Included from Mumbai',
@@ -120,8 +120,8 @@ export const initialPackages = [
     ctaBadge: 'Guaranteed Departure',
     isBespoke: false,
     slots: { booked: 4, total: 20 },
-    cardImage: '/assets/unsplash-kashmir.webp',
-    heroImage: '/assets/unsplash-kashmir.webp',
+    cardImage: '',
+    heroImage: '',
     description: 'Immerse yourself in Paradise on Earth. Experience luxury heritage houseboats on Dal Lake, Gulmarg Gondola snow heights, and betaab valley in Pahalgam.',
     highlights: [
       'Heritage Cedarwood Houseboat stay on Dal Lake with private Shikara rides',
@@ -160,8 +160,8 @@ export const initialPackages = [
     ctaBadge: 'Almost Full',
     isBespoke: false,
     slots: { booked: 12, total: 16 },
-    cardImage: '/assets/unsplash-greece.webp',
-    heroImage: '/assets/unsplash-santorini.webp',
+    cardImage: '',
+    heroImage: '',
     description: 'Sail the turquoise Aegean Sea from ancient Athens to the whitewashed cliffs of Santorini and the vibrant beach clubs of Mykonos.',
     highlights: [
       'Acropolis and Parthenon VIP private morning access in Athens',
@@ -203,8 +203,8 @@ export const initialPackages = [
     ctaBadge: 'Specialist Escorted',
     isBespoke: false,
     slots: { booked: 2, total: 12 },
-    cardImage: '/assets/unsplash-safari.webp',
-    heroImage: '/assets/unsplash-african-safari.webp',
+    cardImage: '',
+    heroImage: '',
     description: 'Witness the Great Migration across the endless plains of the Serengeti and Masai Mara. Track the Big Five with expert naturalist guides and stay in luxury tented camps.',
     highlights: [
       'Unlimited 4x4 pop-up roof safari game drives across Serengeti & Mara',
@@ -245,8 +245,8 @@ export const initialPackages = [
     ctaBadge: 'Bestseller',
     isBespoke: false,
     slots: { booked: 5, total: 20 },
-    cardImage: '/assets/unsplash-bali.webp',
-    heroImage: '/assets/unsplash-bali.webp',
+    cardImage: '',
+    heroImage: '',
     description: 'Discover tropical Bali from Ubud jungle swings and terraced rice fields to the dramatic ocean cliffs and manta ray waters of Nusa Penida.',
     highlights: [
       'Nusa Penida West Island tour: Kelingking T-Rex cliff, Angel Billabong & Broken Beach',
@@ -366,14 +366,14 @@ export const initialTestimonials = [
   {
     name: 'Ananya & Vikram Sharma',
     location: 'Mumbai, India',
-    avatar: '/assets/unsplash-avatar.webp',
+    avatar: '',
     rating: 5,
     text: 'Our Swiss Alps anniversary trip curated by Kraft Your Trip was nothing short of a fairytale. The 1st class rail journeys, private champagne cruise on Lake Lucerne, and hotel balcony views of the Matterhorn exceeded every expectation.',
     package: 'Swiss Alps & Glacier Wonders Odyssey',
     type: 'consumer',
     role: 'Luxury Traveler',
     company: '',
-    images: ['/assets/unsplash-swiss-alps.webp', '/assets/unsplash-paris.webp', '/assets/unsplash-amalfi.webp']
+    images: ['', '', '']
   },
   {
     name: 'Rohan Mehta',
@@ -385,19 +385,19 @@ export const initialTestimonials = [
     type: 'consumer',
     role: 'Solo Explorer',
     company: '',
-    images: ['/assets/unsplash-pkg-card.webp', '/assets/unsplash-pkg-hero.webp', '/assets/unsplash-thailand.webp']
+    images: ['', '', '']
   },
   {
     name: 'Dr. Meera Nambiar',
     location: 'Chennai, India',
-    avatar: '/assets/unsplash-avatar.webp',
+    avatar: '',
     rating: 5,
     text: 'Kashmir in autumn took our breath away. The luxury cedarwood houseboat on Dal Lake, morning Shikara rides, and the Gondola up to Apharwat Peak were unforgettable.',
     package: 'Kashmir Valley & Dal Lake Paradise',
     type: 'consumer',
     role: 'Family Vacationer',
     company: '',
-    images: ['/assets/unsplash-kashmir.webp', '/assets/unsplash-himachal.webp']
+    images: ['', '']
   },
   {
     name: 'Pooja & Sameer Deshmukh',
@@ -409,19 +409,19 @@ export const initialTestimonials = [
     type: 'consumer',
     role: 'Honeymoon Couple',
     company: '',
-    images: ['/assets/unsplash-santorini.webp', '/assets/unsplash-greece.webp']
+    images: ['', '']
   },
   {
     name: 'Arjun Singhal',
     location: 'New Delhi, India',
-    avatar: '/assets/unsplash-avatar.webp',
+    avatar: '',
     rating: 5,
     text: 'The Serengeti wildlife safari was an absolute masterclass in luxury adventure. We saw the Big Five on day two, and campfire bush dinners under the Milky Way were surreal.',
     package: 'Serengeti & Masai Mara Wildlife Safari',
     type: 'consumer',
     role: 'Wildlife Photographer',
     company: '',
-    images: ['/assets/unsplash-safari.webp', '/assets/unsplash-african-safari.webp']
+    images: ['', '']
   },
   {
     name: 'Siddharth Roy',
@@ -433,7 +433,7 @@ export const initialTestimonials = [
     type: 'consumer',
     role: 'Adventure Enthusiast',
     company: '',
-    images: ['/assets/unsplash-bali.webp', '/assets/unsplash-maldives.webp']
+    images: ['', '']
   }
 ];
 
@@ -443,7 +443,7 @@ export const initialCorporatePackages = [
     nights: '3 Nights / 4 Days',
     startingPrice: 28000,
     category: 'india',
-    imageUrl: '/assets/unsplash-goa.webp',
+    imageUrl: '',
     description: '5-Star luxury beachfront resort with high-tech conference ballrooms, private beach lawn gala dinners, and curated team-building water sports.',
     highlights: ['5-Star Beachfront Resort', 'Conference Hall with AV Rig', 'Sunset Cocktail Gala Dinner', 'Team Regatta Watersports']
   },
@@ -452,7 +452,7 @@ export const initialCorporatePackages = [
     nights: '4 Nights / 5 Days',
     startingPrice: 55000,
     category: 'international',
-    imageUrl: '/assets/unsplash-dubai.webp',
+    imageUrl: '',
     description: 'World-class convention access, private desert safari gala under the stars with Arabian entertainment, Burj Khalifa lounge access, and VIP transfers.',
     highlights: ['Convention Centre Access', 'Private Desert Safari Gala', 'Burj Khalifa Top Lounge', 'Luxury Coach Transfers']
   },
@@ -461,7 +461,7 @@ export const initialCorporatePackages = [
     nights: '3 Nights / 4 Days',
     startingPrice: 32000,
     category: 'india',
-    imageUrl: '/assets/unsplash-rajasthan.webp',
+    imageUrl: '',
     description: 'Royal palace hotel ballroom sessions, heritage courtyard banquets with traditional Rajasthani folk performances, and polo club team engagement.',
     highlights: ['Heritage Palace Hotel Stay', 'Royal Courtyard Banquet', 'Polo Match & Team Activities', 'Curated Fort Excursions']
   }
