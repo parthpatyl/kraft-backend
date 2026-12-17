@@ -79,12 +79,47 @@ router.post('/reset', requirePermission('write:settings'), async (req, res, next
 
 const DEFAULT_DESTINATION_CAROUSEL = [];
 
+const LEGACY_CAROUSEL_IMAGE_MAP = {
+  '/assets/unsplash-swiss-alps.webp': 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-dubai.webp': 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-bali.webp': 'https://images.unsplash.com/photo-1537996194471-e657df975ab4?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-greece.webp': 'https://images.unsplash.com/photo-1570077188670-e3a8d69ac5ff?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-amalfi.webp': 'https://images.unsplash.com/photo-1533658280853-e4a10c25a30d?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-kashmir.webp': 'https://images.unsplash.com/photo-1595815771614-ade9d652a65d?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-african-safari.webp': 'https://images.unsplash.com/photo-1516426122078-c23e76319801?auto=format&fit=crop&w=600&q=80',
+  '/assets/unsplash-pkg-card.webp': 'https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=600&q=80',
+};
+
+function normalizeCarouselItem(item, publishedPackages = null) {
+  const rawImg = typeof item?.image === 'string' ? item.image.trim() : '';
+  const image = LEGACY_CAROUSEL_IMAGE_MAP[rawImg] || rawImg;
+
+  if (!Array.isArray(publishedPackages)) {
+    return { ...item, image };
+  }
+
+  const term = String(item?.search || item?.name || '').trim().toLowerCase();
+  const count = term
+    ? publishedPackages.filter((p) => {
+        const hay = `${p.name || ''} ${p.region || ''} ${p.description || ''}`.toLowerCase();
+        return hay.includes(term);
+      }).length
+    : 0;
+
+  const tourCount = count === 0 ? 'Coming soon' : `${count} ${count === 1 ? 'tour' : 'tours'}`;
+  return { ...item, image, tourCount };
+}
+
 // GET /api/navigation/carousel - Destination carousel items
 router.get('/carousel', async (req, res, next) => {
   try {
-    const result = await query("SELECT value FROM settings WHERE key = 'destination_carousel'");
-    if (result.rows && result.rows.length > 0 && result.rows[0].value) {
-      return res.json(result.rows[0].value);
+    const [result, pkgRes] = await Promise.all([
+      query("SELECT value FROM settings WHERE key = 'destination_carousel'"),
+      query('SELECT name, region, description FROM packages WHERE is_published IS NOT FALSE').catch(() => null),
+    ]);
+    if (result.rows && result.rows.length > 0 && Array.isArray(result.rows[0].value)) {
+      const pkgs = pkgRes?.rows || null;
+      return res.json(result.rows[0].value.map((item) => normalizeCarouselItem(item, pkgs)));
     }
     res.json(DEFAULT_DESTINATION_CAROUSEL);
   } catch (error) {
@@ -100,12 +135,14 @@ router.put('/carousel', requirePermission('write:settings'), async (req, res, ne
       return res.status(400).json({ error: 'Destination carousel data must be an array' });
     }
 
+    const sanitizedItems = items.map((item) => normalizeCarouselItem(item));
+
     const result = await query(
       `INSERT INTO settings (key, value)
        VALUES ('destination_carousel', $1)
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
        RETURNING value`,
-      [JSON.stringify(items)]
+      [JSON.stringify(sanitizedItems)]
     );
 
     res.json(result.rows[0].value);
