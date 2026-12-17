@@ -8,20 +8,57 @@ const router = Router();
 // GET /api/navigation - Public endpoint for customer site & admin
 router.get('/', async (req, res, next) => {
   try {
-    const result = await query("SELECT value FROM settings WHERE key = 'navigation_menu'");
-    if (result.rows && result.rows.length > 0 && result.rows[0].value) {
-      return res.json(result.rows[0].value);
+    const [result, depRes] = await Promise.all([
+      query("SELECT value FROM settings WHERE key = 'navigation_menu'"),
+      Promise.resolve(query(
+        `SELECT gd.id, gd.package_id, gd.title, p.name AS package_name, p.region AS package_region
+         FROM group_departures gd
+         JOIN packages p ON p.id = gd.package_id
+         WHERE p.is_published IS NOT FALSE
+         ORDER BY gd.departure_date ASC`
+      )).catch(() => null),
+    ]);
+
+    let menu = (result.rows && result.rows.length > 0 && result.rows[0].value)
+      ? result.rows[0].value
+      : null;
+
+    if (!menu) {
+      await query(
+        `INSERT INTO settings (key, value)
+         VALUES ('navigation_menu', $1)
+         ON CONFLICT (key) DO NOTHING`,
+        [JSON.stringify(DEFAULT_NAVIGATION_MENU)]
+      );
+      menu = DEFAULT_NAVIGATION_MENU;
     }
 
-    // Auto-seed default navigation if not yet present in database
-    await query(
-      `INSERT INTO settings (key, value)
-       VALUES ('navigation_menu', $1)
-       ON CONFLICT (key) DO NOTHING`,
-      [JSON.stringify(DEFAULT_NAVIGATION_MENU)]
-    );
+    if (depRes && Array.isArray(depRes.rows) && Array.isArray(menu)) {
+      const liveHighlights = depRes.rows.map((d) => ({
+        id: `gd-${d.id}`,
+        title: d.title || d.package_name,
+        region: d.package_region || 'All',
+        destination: d.package_name || d.title,
+        active: true,
+      }));
+      const liveLinks = liveHighlights.map((h) => ({
+        label: h.title,
+        page: 'destinations',
+        region: h.region,
+        search: h.destination,
+      }));
+      menu = menu.map((item) =>
+        item.id === 'group_tours'
+          ? {
+              ...item,
+              tourHighlights: liveHighlights,
+              columns: [{ heading: item.columns?.[0]?.heading || 'Popular Group Expeditions', links: liveLinks }],
+            }
+          : item
+      );
+    }
 
-    res.json(DEFAULT_NAVIGATION_MENU);
+    res.json(menu);
   } catch (error) {
     next(error);
   }
@@ -107,7 +144,7 @@ function normalizeCarouselItem(item, publishedPackages = null) {
     : 0;
 
   const tourCount = count === 0 ? 'Coming soon' : `${count} ${count === 1 ? 'tour' : 'tours'}`;
-  return { ...item, image, tourCount };
+  return { ...item, image, tourCount, _matchCount: count };
 }
 
 // GET /api/navigation/carousel - Destination carousel items
@@ -115,11 +152,40 @@ router.get('/carousel', async (req, res, next) => {
   try {
     const [result, pkgRes] = await Promise.all([
       query("SELECT value FROM settings WHERE key = 'destination_carousel'"),
-      query('SELECT name, region, description FROM packages WHERE is_published IS NOT FALSE').catch(() => null),
+      Promise.resolve(query('SELECT name, region, description, card_image FROM packages WHERE is_published IS NOT FALSE')).catch(() => null),
     ]);
+    const pkgs = pkgRes?.rows || null;
     if (result.rows && result.rows.length > 0 && Array.isArray(result.rows[0].value)) {
-      const pkgs = pkgRes?.rows || null;
-      return res.json(result.rows[0].value.map((item) => normalizeCarouselItem(item, pkgs)));
+      const normalized = result.rows[0].value.map((item) => normalizeCarouselItem(item, pkgs));
+      if (!Array.isArray(pkgs)) {
+        return res.json(normalized);
+      }
+      const matched = normalized
+        .filter((item) => item._matchCount > 0)
+        .map(({ _matchCount, ...rest }) => rest);
+
+      // Ensure every live package region has at least one carousel card
+      for (const p of pkgs) {
+        const reg = (p.region || '').trim();
+        if (!reg) continue;
+        const alreadyCovered = matched.some(
+          (m) => (m.region || '').toLowerCase() === reg.toLowerCase()
+            || (p.name || '').toLowerCase().includes((m.search || m.name || '').toLowerCase())
+        );
+        if (!alreadyCovered) {
+          const regionCount = pkgs.filter((x) => (x.region || '').toLowerCase() === reg.toLowerCase()).length;
+          matched.push({
+            id: reg.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+            name: reg,
+            image: p.card_image || LEGACY_CAROUSEL_IMAGE_MAP['/assets/unsplash-african-safari.webp'],
+            region: reg,
+            search: reg,
+            isActive: true,
+            tourCount: `${regionCount} ${regionCount === 1 ? 'tour' : 'tours'}`,
+          });
+        }
+      }
+      return res.json(matched);
     }
     res.json(DEFAULT_DESTINATION_CAROUSEL);
   } catch (error) {
