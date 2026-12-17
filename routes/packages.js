@@ -21,15 +21,41 @@ function tryDecodeUser(req) {
   }
 }
 
-function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsdRate = 0 } = {}) {
-  const price = Number(row.base_price);
+const SUPPORTED_CURRENCIES = new Set(['INR', 'USD', 'EUR']);
+
+function normalizeCurrency(val) {
+  const upper = typeof val === 'string' ? val.trim().toUpperCase() : 'INR';
+  return SUPPORTED_CURRENCIES.has(upper) ? upper : 'INR';
+}
+
+function convertToInrAndUsd(rawPrice, currency, { inrToUsdRate = 0, eurToInrRate = 0 } = {}) {
+  const round2 = (n) => Math.round(n * 100) / 100;
+  if (currency === 'USD') {
+    const inr = inrToUsdRate > 0 ? round2(rawPrice * inrToUsdRate) : rawPrice;
+    return { inr, usd: rawPrice };
+  }
+  if (currency === 'EUR') {
+    const inr = eurToInrRate > 0 ? round2(rawPrice * eurToInrRate) : rawPrice;
+    const usd = (eurToInrRate > 0 && inrToUsdRate > 0) ? round2(inr / inrToUsdRate) : undefined;
+    return { inr, usd };
+  }
+  const usd = inrToUsdRate > 0 ? round2(rawPrice / inrToUsdRate) : undefined;
+  return { inr: rawPrice, usd };
+}
+
+function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsdRate = 0, eurToInrRate = 0 } = {}) {
+  const rawPrice = Number(row.base_price);
   const costPrice = row.cost_price ? Number(row.cost_price) : null;
   const taxRate = row.tax_rate !== null && row.tax_rate !== undefined ? Number(row.tax_rate) : null;
+  const currency = normalizeCurrency(row.currency);
+  const { inr: convertedInr, usd: convertedUsd } = convertToInrAndUsd(rawPrice, currency, { inrToUsdRate, eurToInrRate });
 
   const base = {
     id: row.id,
     name: row.name,
     duration: row.duration,
+    days: row.days ?? null,
+    nights: row.nights ?? null,
     region: row.region,
     slots: { booked: row.slots_booked, total: row.slots_total },
     trend: row.trend,
@@ -44,9 +70,12 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
     bestMonth: row.best_month ?? '',
     ctaBadge: row.cta_badge ?? '',
     isBespoke: row.is_bespoke ?? false,
+    isPublished: row.is_published !== false,
     weatherCity: row.weather_city ?? '',
     category: row.category ?? 'standard',
     categoryIds: row.category_ids || [],
+    currency,
+    specialNotes: row.special_notes ?? '',
     taxRate,
     taxInclusive: row.tax_inclusive ?? true,
     termsAndConditions: row.terms_and_conditions ?? ''
@@ -57,11 +86,11 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
   if (financials) {
     return {
       ...base,
-      basePrice: price,
+      basePrice: rawPrice,
       costPrice,
-      ...(rate ? {
-        usdBasePrice: Math.round(price / rate * 100) / 100,
-        usdCostPrice: costPrice ? Math.round(costPrice / rate * 100) / 100 : null
+      ...(convertedUsd !== undefined ? {
+        usdBasePrice: convertedUsd,
+        usdCostPrice: costPrice && currency === 'INR' && rate ? Math.round(costPrice / rate * 100) / 100 : (currency === 'USD' ? costPrice : null)
       } : {})
     };
   }
@@ -69,16 +98,17 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
   if (admin) {
     return {
       ...base,
-      basePrice: price,
+      basePrice: rawPrice,
       costPrice,
-      ...(rate ? { usdBasePrice: Math.round(price / rate * 100) / 100 } : {})
+      ...(convertedUsd !== undefined ? { usdBasePrice: convertedUsd } : {})
     };
   }
 
   return {
     ...base,
-    price,
-    ...(rate ? { usdPrice: Math.round(price / rate * 100) / 100 } : {})
+    price: convertedInr,
+    ...(currency !== 'INR' ? { originalPrice: rawPrice } : {}),
+    ...(convertedUsd !== undefined ? { usdPrice: convertedUsd } : {})
   };
 }
 
@@ -96,7 +126,7 @@ router.get('/', async (req, res, next) => {
     const user = tryDecodeUser(req);
     const isAdmin = !!user;
     const canViewFinancials = user ? roleHas(user.role, 'read:financials') : false;
-    const { category, region } = req.query;
+    const { category, region, published } = req.query;
 
     let sql = `
       SELECT p.*, COALESCE(
@@ -107,6 +137,14 @@ router.get('/', async (req, res, next) => {
     `;
     const params = [];
     const conditions = [];
+
+    if (!isAdmin) {
+      conditions.push('p.is_published IS NOT FALSE');
+    } else if (published === 'true') {
+      conditions.push('p.is_published IS NOT FALSE');
+    } else if (published === 'false') {
+      conditions.push('p.is_published IS FALSE');
+    }
 
     if (category) {
       params.push(category);
@@ -127,11 +165,13 @@ router.get('/', async (req, res, next) => {
       query("SELECT value FROM settings WHERE key = 'agency_settings'")
     ]);
     const inrToUsdRate = settingsResult.rows[0]?.value?.inrToUsdRate || 0;
+    const eurToInrRate = settingsResult.rows[0]?.value?.eurToInrRate || 0;
     res.json(pkgResult.rows.map((row) =>
       mapPackageToFrontend(row, {
         admin: isAdmin,
         financials: canViewFinancials,
-        inrToUsdRate
+        inrToUsdRate,
+        eurToInrRate
       })
     ));
   } catch (error) {
@@ -165,12 +205,17 @@ router.get('/:id', async (req, res, next) => {
     if (pkgResult.rows.length === 0) {
       return res.status(404).json({ error: 'Package not found' });
     }
+    if (!isAdmin && pkgResult.rows[0].is_published === false) {
+      return res.status(404).json({ error: 'Package not found' });
+    }
 
     const inrToUsdRate = settingsResult.rows[0]?.value?.inrToUsdRate || 0;
+    const eurToInrRate = settingsResult.rows[0]?.value?.eurToInrRate || 0;
     const mapped = mapPackageToFrontend(pkgResult.rows[0], {
       admin: isAdmin,
       financials: canViewFinancials,
-      inrToUsdRate
+      inrToUsdRate,
+      eurToInrRate
     });
 
     res.json(mapped);
@@ -206,6 +251,11 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       isBespoke,
       weatherCity,
       termsAndConditions,
+      currency,
+      specialNotes,
+      isPublished,
+      days,
+      nights,
       categoryIds
     } = req.body;
 
@@ -217,13 +267,14 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     const id = req.body.id || `PKG-${crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
     const settingsRes = await query("SELECT value FROM settings WHERE key = 'agency_settings'");
     const inrToUsdRate = settingsRes.rows[0]?.value?.inrToUsdRate || 0;
+    const eurToInrRate = settingsRes.rows[0]?.value?.eurToInrRate || 0;
 
     const slots_booked = slots?.booked || 0;
     const slots_total = slots?.total || 10;
 
     const queryText = `
-      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
       RETURNING *
     `;
 
@@ -252,7 +303,12 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       ctaBadge ?? null,
       isBespoke ?? false,
       weatherCity ?? null,
-      termsAndConditions ?? null
+      termsAndConditions ?? null,
+      normalizeCurrency(currency),
+      specialNotes ?? null,
+      isPublished !== undefined ? Boolean(isPublished) : true,
+      days != null ? Number(days) : null,
+      nights != null ? Number(nights) : null
     ]);
 
     // Sync categories
@@ -268,7 +324,7 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     const packageRow = result.rows[0];
     packageRow.category_ids = categoryIds || [];
 
-    res.status(201).json(mapPackageToFrontend(packageRow, { admin: true, financials: true, inrToUsdRate }));
+    res.status(201).json(mapPackageToFrontend(packageRow, { admin: true, financials: true, inrToUsdRate, eurToInrRate }));
   } catch (error) {
     next(error);
   }
@@ -302,6 +358,11 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       isBespoke,
       weatherCity,
       termsAndConditions,
+      currency,
+      specialNotes,
+      isPublished,
+      days,
+      nights,
       categoryIds
     } = req.body;
 
@@ -372,6 +433,7 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
 
     const settingsRes = await query("SELECT value FROM settings WHERE key = 'agency_settings'");
     const inrToUsdRate = settingsRes.rows[0]?.value?.inrToUsdRate || 0;
+    const eurToInrRate = settingsRes.rows[0]?.value?.eurToInrRate || 0;
 
     const slots_booked = slots ? slots.booked : current.slots_booked;
     const slots_total = slots ? slots.total : current.slots_total;
@@ -401,8 +463,13 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
         cta_badge = $21,
         is_bespoke = $22,
         weather_city = $23,
-        terms_and_conditions = $24
-      WHERE id = $25
+        terms_and_conditions = $24,
+        currency = $25,
+        special_notes = $26,
+        is_published = $27,
+        days = $28,
+        nights = $29
+      WHERE id = $30
       RETURNING *
     `;
 
@@ -431,6 +498,11 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       isBespoke !== undefined ? isBespoke : current.is_bespoke,
       weatherCity !== undefined ? weatherCity : current.weather_city,
       termsAndConditions !== undefined ? termsAndConditions : current.terms_and_conditions,
+      currency !== undefined ? normalizeCurrency(currency) : normalizeCurrency(current.currency),
+      specialNotes !== undefined ? specialNotes : current.special_notes,
+      isPublished !== undefined ? Boolean(isPublished) : (current.is_published !== false),
+      days !== undefined ? (days != null ? Number(days) : null) : current.days,
+      nights !== undefined ? (nights != null ? Number(nights) : null) : current.nights,
       id
     ]);
 
@@ -450,7 +522,33 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       await query('SELECT category_id FROM package_speciality_categories WHERE package_id = $1', [id])
     ).rows.map(r => r.category_id);
 
-    res.json(mapPackageToFrontend(packageRow, { admin: true, financials: true, inrToUsdRate }));
+    res.json(mapPackageToFrontend(packageRow, { admin: true, financials: true, inrToUsdRate, eurToInrRate }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PATCH /api/packages/:id/visibility — toggle published/archived state without triggering pricing approval
+router.patch('/:id/visibility', requirePermission('write:packages'), async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { isPublished } = req.body;
+    if (typeof isPublished !== 'boolean') {
+      return res.status(400).json({ error: 'isPublished boolean is required' });
+    }
+
+    const [result, settingsRes] = await Promise.all([
+      query('UPDATE packages SET is_published = $1 WHERE id = $2 RETURNING *', [isPublished, id]),
+      query("SELECT value FROM settings WHERE key = 'agency_settings'")
+    ]);
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Package not found' });
+    }
+
+    const inrToUsdRate = settingsRes.rows[0]?.value?.inrToUsdRate || 0;
+    const eurToInrRate = settingsRes.rows[0]?.value?.eurToInrRate || 0;
+    res.json(mapPackageToFrontend(result.rows[0], { admin: true, financials: true, inrToUsdRate, eurToInrRate }));
   } catch (error) {
     next(error);
   }

@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS packages (
     is_bespoke BOOLEAN DEFAULT FALSE,
     weather_city VARCHAR(100),
     terms_and_conditions TEXT,
+    currency VARCHAR(3) NOT NULL DEFAULT 'INR',
+    special_notes TEXT,
+    is_published BOOLEAN NOT NULL DEFAULT TRUE,
+    days INTEGER,
+    nights INTEGER,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

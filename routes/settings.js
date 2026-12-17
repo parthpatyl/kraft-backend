@@ -37,6 +37,7 @@ router.get('/', async (req, res, next) => {
       defaultMarkup: 15,
       defaultAgentSplit: 40,
       inrToUsdRate: 0,
+      eurToInrRate: 0,
       agencyName: 'KRAFT YOUR TRIP',
       agencyAddress: 'Mumbai, Maharashtra, India',
       agencyPhone: '+91 7046704693',

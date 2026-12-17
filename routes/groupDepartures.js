@@ -37,6 +37,7 @@ function mapDepartureToFrontend(row) {
 router.get('/', async (req, res, next) => {
   try {
     const { packageId } = req.query;
+    const isAdmin = Boolean(req.headers.authorization && req.headers.authorization.startsWith('Bearer '));
     let sql = `SELECT gd.*,
               p.name AS package_name,
               p.region AS package_region,
@@ -46,9 +47,16 @@ router.get('/', async (req, res, next) => {
        FROM group_departures gd
        LEFT JOIN packages p ON p.id = gd.package_id`;
     const params = [];
+    const conditions = [];
+    if (!isAdmin) {
+      conditions.push('p.is_published IS NOT FALSE');
+    }
     if (packageId) {
-      sql += ` WHERE gd.package_id = $1`;
       params.push(packageId);
+      conditions.push(`gd.package_id = $${params.length}`);
+    }
+    if (conditions.length > 0) {
+      sql += ' WHERE ' + conditions.join(' AND ');
     }
     sql += ` ORDER BY gd.departure_date ASC`;
     const result = await query(sql, params);

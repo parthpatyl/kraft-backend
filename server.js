@@ -37,7 +37,9 @@ import approvalsRouter from './routes/approvals.js';
 import statsRouter from './routes/stats.js';
 import specialityCategoriesRouter from './routes/specialityCategories.js';
 import navigationRouter from './routes/navigation.js';
+import backupsRouter from './routes/backups.js';
 import enquiryRouter from './src/routes/enquiry.routes.js';
+import { createDatabaseBackup } from './src/services/backupService.js';
 import logger from './src/utils/logger.js';
 import { verifyConnection, verifyConnectionDetailed, createTransporter } from './src/services/emailService.js';
 import { getQueueStats } from './src/services/emailQueue.js';
@@ -179,6 +181,7 @@ app.use('/api/approvals', approvalsRouter);
 app.use('/api/stats', statsRouter);
 app.use('/api/speciality-categories', specialityCategoriesRouter);
 app.use('/api/navigation', navigationRouter);
+app.use('/api/backups', backupsRouter);
 
 // Enquiry routes (SMTP-powered)
 app.use('/api/enquiries', enquiryRouter);
@@ -307,9 +310,25 @@ app.use((err, req, res, next) => {
 
 if (process.env.NODE_ENV !== 'test') {
   // Ensure schema columns exist
-  query('ALTER TABLE packages ADD COLUMN IF NOT EXISTS weather_city VARCHAR(100)').catch(err => {
-    logger.warn('Could not run weather_city migration:', err.message);
+  Promise.all([
+    query('ALTER TABLE packages ADD COLUMN IF NOT EXISTS weather_city VARCHAR(100)'),
+    query("ALTER TABLE packages ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'INR'"),
+    query('ALTER TABLE packages ADD COLUMN IF NOT EXISTS special_notes TEXT'),
+    query('ALTER TABLE packages ADD COLUMN IF NOT EXISTS is_published BOOLEAN NOT NULL DEFAULT TRUE'),
+    query('ALTER TABLE packages ADD COLUMN IF NOT EXISTS days INTEGER'),
+    query('ALTER TABLE packages ADD COLUMN IF NOT EXISTS nights INTEGER'),
+  ]).catch(err => {
+    logger.warn('Could not run startup package column migrations:', err.message);
   });
+
+  // Schedule daily automatic database backup (retains latest 7 snapshots)
+  const BACKUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+  const backupTimer = setInterval(() => {
+    createDatabaseBackup({ source: 'Scheduled Daily Backup' })
+      .then((res) => logger.info('Scheduled database backup completed', { filename: res.filename, sizeBytes: res.sizeBytes }))
+      .catch((err) => logger.warn('Scheduled database backup failed', { error: err.message }));
+  }, BACKUP_INTERVAL_MS);
+  if (typeof backupTimer.unref === 'function') backupTimer.unref();
 
   app.listen(PORT, () => {
     logger.info(`Server started on port ${PORT}`);
