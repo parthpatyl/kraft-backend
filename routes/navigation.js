@@ -144,7 +144,7 @@ function normalizeCarouselItem(item, publishedPackages = null) {
     : 0;
 
   const tourCount = count === 0 ? 'Coming soon' : `${count} ${count === 1 ? 'tour' : 'tours'}`;
-  return { ...item, image, tourCount, _matchCount: count };
+  return { ...item, image, tourCount };
 }
 
 // GET /api/navigation/carousel - Destination carousel items
@@ -152,40 +152,11 @@ router.get('/carousel', async (req, res, next) => {
   try {
     const [result, pkgRes] = await Promise.all([
       query("SELECT value FROM settings WHERE key = 'destination_carousel'"),
-      Promise.resolve(query('SELECT name, region, description, card_image FROM packages WHERE is_published IS NOT FALSE')).catch(() => null),
+      Promise.resolve(query('SELECT name, region, description FROM packages WHERE is_published IS NOT FALSE')).catch(() => null),
     ]);
-    const pkgs = pkgRes?.rows || null;
     if (result.rows && result.rows.length > 0 && Array.isArray(result.rows[0].value)) {
-      const normalized = result.rows[0].value.map((item) => normalizeCarouselItem(item, pkgs));
-      if (!Array.isArray(pkgs)) {
-        return res.json(normalized);
-      }
-      const matched = normalized
-        .filter((item) => item._matchCount > 0)
-        .map(({ _matchCount, ...rest }) => rest);
-
-      // Ensure every live package region has at least one carousel card
-      for (const p of pkgs) {
-        const reg = (p.region || '').trim();
-        if (!reg) continue;
-        const alreadyCovered = matched.some(
-          (m) => (m.region || '').toLowerCase() === reg.toLowerCase()
-            || (p.name || '').toLowerCase().includes((m.search || m.name || '').toLowerCase())
-        );
-        if (!alreadyCovered) {
-          const regionCount = pkgs.filter((x) => (x.region || '').toLowerCase() === reg.toLowerCase()).length;
-          matched.push({
-            id: reg.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-            name: reg,
-            image: p.card_image || LEGACY_CAROUSEL_IMAGE_MAP['/assets/unsplash-african-safari.webp'],
-            region: reg,
-            search: reg,
-            isActive: true,
-            tourCount: `${regionCount} ${regionCount === 1 ? 'tour' : 'tours'}`,
-          });
-        }
-      }
-      return res.json(matched);
+      const pkgs = pkgRes?.rows || null;
+      return res.json(result.rows[0].value.map((item) => normalizeCarouselItem(item, pkgs)));
     }
     res.json(DEFAULT_DESTINATION_CAROUSEL);
   } catch (error) {
