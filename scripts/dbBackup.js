@@ -1,7 +1,8 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import pool, { query, migrationsReady } from '../db/index.js';
+import pool, { migrationsReady } from '../db/index.js';
+import { createDatabaseBackup, DEFAULT_BACKUP_DIR } from '../src/services/backupService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,26 +15,17 @@ async function backup() {
   const remoteArg = args.find(a => a.startsWith('--remote='));
   const remoteUrl = remoteArg ? remoteArg.split('=')[1] : null;
 
-  if (!fs.existsSync(BACKUP_DIR)) {
-    fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  }
-
-  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupData = {
-    exportedAt: new Date().toISOString(),
-    source: remoteUrl ? `Remote API: ${remoteUrl}` : 'Local/Connected PostgreSQL DB',
-    packages: [],
-    specialityCategories: [],
-    packageSpecialityCategories: [],
-    groupDepartures: [],
-    corporatePackages: [],
-    corporateClients: [],
-    testimonials: [],
-    settings: []
-  };
-
   try {
     if (remoteUrl) {
+      if (!fs.existsSync(BACKUP_DIR)) {
+        fs.mkdirSync(BACKUP_DIR, { recursive: true });
+      }
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupData = {
+        exportedAt: new Date().toISOString(),
+        source: `Remote API: ${remoteUrl}`,
+        packages: []
+      };
       console.log(`[Backup] Fetching remote data from ${remoteUrl}...`);
       const pkgRes = await fetch(`${remoteUrl}/api/packages`);
       if (pkgRes.ok) {
@@ -42,47 +34,23 @@ async function backup() {
       } else {
         console.warn(`[Backup] Could not fetch /api/packages (HTTP ${pkgRes.status})`);
       }
+      const timestampFile = path.join(BACKUP_DIR, `snapshot_${timestamp}.json`);
+      const latestFile = path.join(BACKUP_DIR, 'snapshot_latest.json');
+      const jsonContent = JSON.stringify(backupData, null, 2);
+      fs.writeFileSync(timestampFile, jsonContent, 'utf8');
+      fs.writeFileSync(latestFile, jsonContent, 'utf8');
+      console.log(`[Backup] Backup successfully written to:\n  - ${timestampFile}\n  - ${latestFile}`);
     } else {
-      console.log('[Backup] Querying database tables...');
-
-      const [pkgs, specCats, pkgSpecCats, departures, corpPkgs, corpClients, testimonials, settings] = await Promise.all([
-        query('SELECT * FROM packages ORDER BY created_at ASC').catch(() => ({ rows: [] })),
-        query('SELECT * FROM speciality_categories ORDER BY sort_order ASC').catch(() => ({ rows: [] })),
-        query('SELECT * FROM package_speciality_categories').catch(() => ({ rows: [] })),
-        query('SELECT * FROM group_departures ORDER BY departure_date ASC').catch(() => ({ rows: [] })),
-        query('SELECT * FROM corporate_packages ORDER BY display_order ASC').catch(() => ({ rows: [] })),
-        query('SELECT * FROM corporate_clients ORDER BY display_order ASC').catch(() => ({ rows: [] })),
-        query('SELECT * FROM testimonials ORDER BY id ASC').catch(() => ({ rows: [] })),
-        query('SELECT * FROM settings').catch(() => ({ rows: [] }))
-      ]);
-
-      backupData.packages = pkgs.rows;
-      backupData.specialityCategories = specCats.rows;
-      backupData.packageSpecialityCategories = pkgSpecCats.rows;
-      backupData.groupDepartures = departures.rows;
-      backupData.corporatePackages = corpPkgs.rows;
-      backupData.corporateClients = corpClients.rows;
-      backupData.testimonials = testimonials.rows;
-      backupData.settings = settings.rows;
-
-      console.log(`[Backup] Retrieved:`);
-      console.log(`  - Packages: ${backupData.packages.length}`);
-      console.log(`  - Speciality Categories: ${backupData.specialityCategories.length}`);
-      console.log(`  - Group Departures: ${backupData.groupDepartures.length}`);
-      console.log(`  - Testimonials: ${backupData.testimonials.length}`);
-      console.log(`  - Settings rows: ${backupData.settings.length}`);
+      console.log('[Backup] Querying all database tables...');
+      const result = await createDatabaseBackup({ backupDir: DEFAULT_BACKUP_DIR });
+      console.log(`[Backup] Retrieved counts:`, result.counts);
+      console.log(`[Backup] Backup successfully written to:`);
+      console.log(`  - ${result.path}`);
+      console.log(`  - ${result.latestPath}`);
+      if (result.pruned.length > 0) {
+        console.log(`[Backup] Pruned ${result.pruned.length} old snapshot(s).`);
+      }
     }
-
-    const timestampFile = path.join(BACKUP_DIR, `snapshot_${timestamp}.json`);
-    const latestFile = path.join(BACKUP_DIR, 'snapshot_latest.json');
-
-    const jsonContent = JSON.stringify(backupData, null, 2);
-    fs.writeFileSync(timestampFile, jsonContent, 'utf8');
-    fs.writeFileSync(latestFile, jsonContent, 'utf8');
-
-    console.log(`[Backup] Backup successfully written to:`);
-    console.log(`  - ${timestampFile}`);
-    console.log(`  - ${latestFile}`);
   } catch (err) {
     console.error('[Backup] Backup failed:', err);
     process.exit(1);
