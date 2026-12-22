@@ -2,9 +2,32 @@ import { Router } from 'express';
 import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
 import { roleHas } from '../middleware/permissions.js';
-import { validateEmail, validatePhone, validateName, validatePrice } from '../src/utils/validation.js';
+import { validateEmail, validatePhone, validateName, validatePrice, validateInteger } from '../src/utils/validation.js';
 
 const router = Router();
+
+function formatDateYmd(val) {
+  if (!val) return '';
+  if (val instanceof Date) {
+    return isNaN(val.getTime()) ? '' : val.toISOString().split('T')[0];
+  }
+  const str = String(val).trim();
+  if (!str) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+  const d = new Date(str);
+  return isNaN(d.getTime()) ? '' : d.toISOString().split('T')[0];
+}
+
+function normalizeTravelDateInput(val) {
+  if (val === undefined) return { provided: false, value: undefined };
+  if (val === null || String(val).trim() === '') return { provided: true, value: null };
+  const str = String(val).trim();
+  const parsed = new Date(str);
+  if (isNaN(parsed.getTime())) {
+    return { provided: true, error: 'Invalid travel date format' };
+  }
+  return { provided: true, value: /^\d{4}-\d{2}-\d{2}/.test(str) ? str.slice(0, 10) : parsed.toISOString().split('T')[0] };
+}
 
 export function mapClientToFrontend(row) {
   return {
@@ -24,6 +47,10 @@ export function mapClientToFrontend(row) {
     walletBalance: Number(row.wallet_balance) || 0,
     notes: row.notes,
     lastContact: row.last_contact,
+    travelDestination: row.travel_destination || '',
+    travelDate: formatDateYmd(row.travel_date),
+    adults: row.adults != null ? Number(row.adults) : 1,
+    children: row.children != null ? Number(row.children) : 0,
     logs: row.logs || []
   };
 }
@@ -57,6 +84,10 @@ router.post('/', requirePermission('write:clients.profile'), async (req, res, ne
       walletBalance,
       notes,
       lastContact,
+      travelDestination,
+      travelDate,
+      adults,
+      children,
       logs
     } = req.body;
 
@@ -107,11 +138,35 @@ router.post('/', requirePermission('write:clients.profile'), async (req, res, ne
       }
     }
 
+    const hasAdults = adults !== undefined && adults !== null && adults !== '';
+    const hasChildren = children !== undefined && children !== null && children !== '';
+    if (hasAdults) {
+      const adultsCheck = validateInteger(adults, { min: 0, max: 500, fieldName: 'Adults' });
+      if (!adultsCheck.isValid) {
+        return res.status(400).json({ error: adultsCheck.error, field: 'adults' });
+      }
+    }
+    if (hasChildren) {
+      const childrenCheck = validateInteger(children, { min: 0, max: 500, fieldName: 'Children' });
+      if (!childrenCheck.isValid) {
+        return res.status(400).json({ error: childrenCheck.error, field: 'children' });
+      }
+    }
+    const resolvedAdults = hasAdults ? parseInt(adults, 10) : 1;
+    const resolvedChildren = hasChildren ? parseInt(children, 10) : 0;
+    if ((hasAdults || hasChildren) && resolvedAdults + resolvedChildren < 1) {
+      return res.status(400).json({ error: 'At least 1 guest (adults + children) is required', field: 'adults' });
+    }
+    const travelDateCheck = normalizeTravelDateInput(travelDate);
+    if (travelDateCheck.error) {
+      return res.status(400).json({ error: travelDateCheck.error, field: 'travelDate' });
+    }
+
     const id = req.body.id || `C-${crypto.randomUUID()}`;
 
     const queryText = `
-      INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+      INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs, travel_destination, travel_date, adults, children)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
       RETURNING *
     `;
 
@@ -135,7 +190,11 @@ router.post('/', requirePermission('write:clients.profile'), async (req, res, ne
       parseFloat(walletBalance) || 0,
       notes || 'No notes added yet.',
       lastContact || new Date().toISOString().split('T')[0],
-      JSON.stringify(initialLogs)
+      JSON.stringify(initialLogs),
+      travelDestination ? String(travelDestination).trim() : null,
+      travelDateCheck.provided ? travelDateCheck.value : null,
+      resolvedAdults,
+      resolvedChildren
     ]);
 
     res.status(201).json(mapClientToFrontend(result.rows[0]));
@@ -170,6 +229,10 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
       walletBalance,
       notes,
       lastContact,
+      travelDestination,
+      travelDate,
+      adults,
+      children,
       logs
     } = req.body;
 
@@ -226,12 +289,37 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
       }
     }
 
+    const hasAdults = adults !== undefined && adults !== null && adults !== '';
+    const hasChildren = children !== undefined && children !== null && children !== '';
+    if (hasAdults) {
+      const adultsCheck = validateInteger(adults, { min: 0, max: 500, fieldName: 'Adults' });
+      if (!adultsCheck.isValid) {
+        return res.status(400).json({ error: adultsCheck.error, field: 'adults' });
+      }
+    }
+    if (hasChildren) {
+      const childrenCheck = validateInteger(children, { min: 0, max: 500, fieldName: 'Children' });
+      if (!childrenCheck.isValid) {
+        return res.status(400).json({ error: childrenCheck.error, field: 'children' });
+      }
+    }
+    const travelDateCheck = normalizeTravelDateInput(travelDate);
+    if (travelDateCheck.error) {
+      return res.status(400).json({ error: travelDateCheck.error, field: 'travelDate' });
+    }
+
     const currentClientRes = await query('SELECT * FROM clients WHERE id = $1', [id]);
     if (currentClientRes.rows.length === 0) {
       return res.status(404).json({ error: 'Client not found' });
     }
 
     const current = currentClientRes.rows[0];
+
+    const resolvedAdults = hasAdults ? parseInt(adults, 10) : (current.adults != null ? Number(current.adults) : 1);
+    const resolvedChildren = hasChildren ? parseInt(children, 10) : (current.children != null ? Number(current.children) : 0);
+    if ((hasAdults || hasChildren) && resolvedAdults + resolvedChildren < 1) {
+      return res.status(400).json({ error: 'At least 1 guest (adults + children) is required', field: 'adults' });
+    }
 
     const queryText = `
       UPDATE clients SET
@@ -250,8 +338,12 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
         wallet_balance = $13,
         notes = $14,
         last_contact = $15,
-        logs = $16
-      WHERE id = $17
+        logs = $16,
+        travel_destination = $17,
+        travel_date = $18,
+        adults = $19,
+        children = $20
+      WHERE id = $21
       RETURNING *
     `;
 
@@ -272,6 +364,10 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
       notes !== undefined ? notes : current.notes,
       lastContact !== undefined ? lastContact : current.last_contact,
       logs !== undefined ? JSON.stringify(logs) : current.logs,
+      travelDestination !== undefined ? (travelDestination ? String(travelDestination).trim() : null) : current.travel_destination,
+      travelDateCheck.provided ? travelDateCheck.value : current.travel_date,
+      resolvedAdults,
+      resolvedChildren,
       id
     ])).rows[0]));
   } catch (error) {

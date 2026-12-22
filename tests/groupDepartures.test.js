@@ -36,7 +36,8 @@ describe('Group Departures API Routes', () => {
     package_region: 'Kashmir',
     package_duration: '7 Days / 6 Nights',
     package_card_image: '/assets/kashmir.jpg',
-    package_base_price: 35000
+    package_base_price: 35000,
+    package_currency: 'INR'
   };
 
   beforeEach(() => {
@@ -62,6 +63,7 @@ describe('Group Departures API Routes', () => {
         packageDuration: '7 Days / 6 Nights',
         packageCardImage: '/assets/kashmir.jpg',
         packageBasePrice: 35000,
+        packageCurrency: 'INR',
         title: 'Spring Blossom Special',
         departureDate: '2026-09-15',
         returnDate: '2026-09-21',
@@ -86,6 +88,22 @@ describe('Group Departures API Routes', () => {
       const res = await request(app).get('/api/group-departures');
       expect(res.status).toBe(200);
       expect(res.body).toEqual([]);
+    });
+
+    it('normalizes packageCurrency (USD/EUR/default INR)', async () => {
+      query.mockResolvedValueOnce({
+        rows: [
+          { ...sampleDepartureRow, id: 10, package_currency: 'eur' },
+          { ...sampleDepartureRow, id: 11, package_currency: 'USD' },
+          { ...sampleDepartureRow, id: 12, package_currency: null },
+        ]
+      });
+
+      const res = await request(app).get('/api/group-departures');
+      expect(res.status).toBe(200);
+      expect(res.body[0].packageCurrency).toBe('EUR');
+      expect(res.body[1].packageCurrency).toBe('USD');
+      expect(res.body[2].packageCurrency).toBe('INR');
     });
   });
 
@@ -349,8 +367,8 @@ describe('Group Departures API Routes', () => {
           phone: '+15550192831',
           packageId: 'pkg-kashmir',
           departureId: 1,
-          startDate: '2026-11-15',
-          endDate: '2026-11-21',
+          startDate: '2027-11-15',
+          endDate: '2027-11-21',
           guests: '2'
         });
 

@@ -53,17 +53,26 @@ export async function submitEnquiry(req, res) {
     const leadSource = enquiryData.leadSource || enquiryData.preferences?.leadSource || req.body?.leadSource || req.body?.preferences?.leadSource || null;
     const referralName = enquiryData.referralName || enquiryData.preferences?.referralName || req.body?.referralName || req.body?.preferences?.referralName || null;
 
+    const hasAdults = enquiryData.adults !== undefined && enquiryData.adults !== null && enquiryData.adults !== '';
+    const hasChildren = enquiryData.children !== undefined && enquiryData.children !== null && enquiryData.children !== '';
+    const adults = hasAdults ? parseInt(enquiryData.adults, 10) : (hasChildren ? 1 : (parseInt(enquiryData.guests, 10) || 1));
+    const children = hasChildren ? parseInt(enquiryData.children, 10) : 0;
+    const guests = (hasAdults || hasChildren) ? (adults + children) : (parseInt(enquiryData.guests, 10) || 1);
+
     const enquiry = {
       id,
       ...enquiryData,
+      guests,
+      adults,
+      children,
       leadSource,
       referralName,
       submittedAt: new Date().toISOString(),
     };
 
     await query(
-      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, preferences, submitted_at, lead_source, referral_name)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, preferences, submitted_at, lead_source, referral_name, adults, children)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
       [
         enquiry.id,
         enquiry.name,
@@ -76,7 +85,9 @@ export async function submitEnquiry(req, res) {
         enquiry.preferences ? JSON.stringify(enquiry.preferences) : null,
         enquiry.submittedAt,
         enquiry.leadSource,
-        enquiry.referralName
+        enquiry.referralName,
+        enquiry.adults,
+        enquiry.children
       ]
     );
 
@@ -118,6 +129,8 @@ export async function submitEnquiry(req, res) {
         destination: enquiry.destination,
         travelDate: enquiry.travelDate,
         guests: enquiry.guests,
+        adults: enquiry.adults,
+        children: enquiry.children,
       },
     });
   } catch (err) {
@@ -151,6 +164,8 @@ export async function getEnquiryById(req, res) {
           destination: row.destination,
           travelDate: row.travel_date ? new Date(row.travel_date).toISOString().split('T')[0] : null,
           guests: row.guests,
+          adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
+          children: row.children != null ? Number(row.children) : 0,
           notes: isAuthenticated ? row.notes : '[Content hidden for security]',
           preferences: isAuthenticated ? row.preferences : null,
           status: row.status || 'logged',
@@ -167,7 +182,7 @@ export async function getEnquiryById(req, res) {
       const enquiryStatus = statusRows.length > 0 ? statusRows[0].status : 'logged';
 
       const { rows: bRows } = await query(`
-        SELECT b.id, b.client_name, b.package_name, b.guests, b.notes,
+        SELECT b.id, b.client_name, b.package_name, b.guests, b.adults, b.children, b.notes,
                b.start_date, b.departure_date, b.created_at, b.lead_source, b.referral_name,
                c.email, c.phone
         FROM bookings b
@@ -187,6 +202,8 @@ export async function getEnquiryById(req, res) {
             destination: b.package_name,
             travelDate: b.start_date ? b.start_date.toISOString().split('T')[0] : null,
             guests: b.guests,
+            adults: b.adults != null ? Number(b.adults) : (b.guests || 1),
+            children: b.children != null ? Number(b.children) : 0,
             notes: isAuthenticated ? (b.notes || '') : '[Content hidden for security]',
             preferences: null,
             status: enquiryStatus,
@@ -217,7 +234,7 @@ export async function getEnquiryById(req, res) {
 export async function listEnquiries(req, res) {
   try {
     const { rows } = await query(
-      `SELECT id, name, email, phone, destination, travel_date, guests, notes,
+      `SELECT id, name, email, phone, destination, travel_date, guests, adults, children, notes,
               preferences, status, submitted_at, lead_source, referral_name
        FROM enquiries
        ORDER BY submitted_at DESC
@@ -232,6 +249,8 @@ export async function listEnquiries(req, res) {
       destination: row.destination,
       travelDate: row.travel_date ? new Date(row.travel_date).toISOString().split('T')[0] : null,
       guests: row.guests,
+      adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
+      children: row.children != null ? Number(row.children) : 0,
       notes: row.notes,
       preferences: row.preferences,
       status: row.status || 'logged',
@@ -324,6 +343,12 @@ export async function convertToBooking(req, res) {
     }
     const enq = enqRes.rows[0];
 
+    const enqAdults = enq.adults != null ? Number(enq.adults) : (parseInt(enq.guests, 10) || 1);
+    const enqChildren = enq.children != null ? Number(enq.children) : 0;
+    const guests = (enq.adults != null || enq.children != null) ? (enqAdults + enqChildren) : (parseInt(enq.guests, 10) || 1);
+    const enqDestination = enq.destination || null;
+    const enqTravelDate = enq.travel_date ? new Date(enq.travel_date).toISOString().split('T')[0] : null;
+
     // 3. Find or create client
     let client = null;
     if (enq.email) {
@@ -333,26 +358,49 @@ export async function convertToBooking(req, res) {
     if (!client) {
       const newClientId = `CLI-${Date.now().toString(36).toUpperCase()}`;
       const cInsert = await query(`
-        INSERT INTO clients (id, name, email, phone, location, status, tier, bookings_count, ltv, wallet_balance, preferences, passport, visa, emergency_contact, logs)
-        VALUES ($1, $2, $3, $4, $5, 'Active', 'Silver', 1, 0, 0, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, $6)
+        INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs, travel_destination, travel_date, adults, children)
+        VALUES ($1, $2, $3, $4, 'Active', 'Silver', 0, 1, '/assets/default-avatar.webp', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 0, $5, $6, $7, $8, $9, $10, $11)
         RETURNING *
       `, [
         newClientId,
         enq.name || 'Valued Traveler',
         enq.email || `${newClientId.toLowerCase()}@kraftclient.com`,
         enq.phone || '',
-        'Direct Client',
-        JSON.stringify([{ time: new Date().toISOString().replace('T', ' ').substring(0, 16), text: `System: Client profile created on conversion of enquiry ${id}` }])
+        enq.notes || 'Client converted from online enquiry.',
+        new Date().toISOString().split('T')[0],
+        JSON.stringify([{ time: new Date().toISOString().replace('T', ' ').substring(0, 16), text: `System: Client profile created on conversion of enquiry ${id}` }]),
+        enqDestination,
+        enqTravelDate,
+        enqAdults,
+        enqChildren
       ]);
       client = cInsert.rows[0];
+    } else {
+      await query(
+        `UPDATE clients
+         SET historical_bookings_count = COALESCE(historical_bookings_count, 0) + 1,
+             last_contact = $1,
+             travel_destination = COALESCE($2, travel_destination),
+             travel_date = COALESCE($3, travel_date),
+             adults = $4,
+             children = $5
+         WHERE id = $6`,
+        [
+          new Date().toISOString().split('T')[0],
+          enqDestination,
+          enqTravelDate,
+          enqAdults,
+          enqChildren,
+          client.id
+        ]
+      );
     }
 
     // 4. Generate new booking record
     const newBookingId = `BK-${Date.now().toString(36).toUpperCase()}`;
-    const guests = parseInt(enq.guests, 10) || 1;
     const bookingRes = await query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
       RETURNING *
     `, [
       newBookingId, client.name, client.id,
@@ -364,7 +412,9 @@ export async function convertToBooking(req, res) {
       enq.travel_date || null, null,
       JSON.stringify({ quoteSent: true, depositPaid: false, flightsConfirmed: false, finalPayment: false }),
       enq.lead_source || null,
-      enq.referral_name || null
+      enq.referral_name || null,
+      enqAdults,
+      enqChildren
     ]);
 
     // 5. Update enquiry status to 'converted'

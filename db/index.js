@@ -111,6 +111,10 @@ export const migrationsReady = (async () => {
         wallet_balance NUMERIC(12,2) DEFAULT 0,
         notes TEXT,
         last_contact VARCHAR(50),
+        travel_destination VARCHAR(255),
+        travel_date DATE,
+        adults INTEGER NOT NULL DEFAULT 1,
+        children INTEGER NOT NULL DEFAULT 0,
         logs JSONB,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
@@ -242,6 +246,8 @@ export const migrationsReady = (async () => {
         status VARCHAR(50) DEFAULT 'Pending',
         agent VARCHAR(100),
         guests INTEGER DEFAULT 1,
+        adults INTEGER NOT NULL DEFAULT 1,
+        children INTEGER NOT NULL DEFAULT 0,
         group_members JSONB DEFAULT '[]'::jsonb,
         notes TEXT,
         start_date DATE,
@@ -520,6 +526,8 @@ export const migrationsReady = (async () => {
         destination VARCHAR(255) NOT NULL,
         travel_date DATE NOT NULL,
         guests INTEGER NOT NULL DEFAULT 1,
+        adults INTEGER NOT NULL DEFAULT 1,
+        children INTEGER NOT NULL DEFAULT 0,
         notes TEXT,
         preferences JSONB,
         status VARCHAR(20) DEFAULT 'logged',
@@ -540,6 +548,32 @@ export const migrationsReady = (async () => {
   );
   await migrate('enquiries: referral_name', () =>
     pool.query(`ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS referral_name VARCHAR(255)`)
+  );
+
+  await migrate('clients: travel_destination, travel_date, adults, children', () =>
+    pool.query(`
+      ALTER TABLE clients
+        ADD COLUMN IF NOT EXISTS travel_destination VARCHAR(255),
+        ADD COLUMN IF NOT EXISTS travel_date DATE,
+        ADD COLUMN IF NOT EXISTS adults INTEGER NOT NULL DEFAULT 1,
+        ADD COLUMN IF NOT EXISTS children INTEGER NOT NULL DEFAULT 0
+    `)
+  );
+
+  await migrate('bookings: adults, children', () =>
+    pool.query(`
+      ALTER TABLE bookings
+        ADD COLUMN IF NOT EXISTS adults INTEGER NOT NULL DEFAULT 1,
+        ADD COLUMN IF NOT EXISTS children INTEGER NOT NULL DEFAULT 0
+    `)
+  );
+
+  await migrate('enquiries: adults, children', () =>
+    pool.query(`
+      ALTER TABLE enquiries
+        ADD COLUMN IF NOT EXISTS adults INTEGER NOT NULL DEFAULT 1,
+        ADD COLUMN IF NOT EXISTS children INTEGER NOT NULL DEFAULT 0
+    `)
   );
 
   await migrate('speciality_categories: image_url column', async () => {

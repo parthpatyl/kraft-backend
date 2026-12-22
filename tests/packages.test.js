@@ -106,4 +106,60 @@ describe('Packages API Routes', () => {
       expect(res.body).toHaveProperty('error', 'Package not found');
     });
   });
+
+  describe('Native Multi-Currency Public & Admin Shapes', () => {
+    it('returns native USD price without INR fallback or usdPrice for public USD package', async () => {
+      const usdRow = { ...sampleRow, id: 'pkg-usd', base_price: 2400, cost_price: 1800, currency: 'USD' };
+      query.mockResolvedValueOnce({ rows: [usdRow] });
+      query.mockResolvedValueOnce({ rows: [{ value: { inrToUsdRate: 85, eurToInrRate: 90 } }] });
+
+      const res = await request(app).get('/api/packages');
+      expect(res.status).toBe(200);
+      expect(res.body[0]).toHaveProperty('price', 2400);
+      expect(res.body[0]).toHaveProperty('currency', 'USD');
+      expect(res.body[0]).not.toHaveProperty('usdPrice');
+      expect(res.body[0]).not.toHaveProperty('originalPrice');
+      expect(res.body[0]).not.toHaveProperty('costPrice');
+    });
+
+    it('returns native EUR price without INR fallback or usdPrice for public EUR package', async () => {
+      const eurRow = { ...sampleRow, id: 'pkg-eur', base_price: 3100, cost_price: 2200, currency: 'EUR' };
+      query.mockResolvedValueOnce({ rows: [eurRow] });
+      query.mockResolvedValueOnce({ rows: [{ value: { inrToUsdRate: 85, eurToInrRate: 90 } }] });
+
+      const res = await request(app).get('/api/packages/pkg-eur');
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty('price', 3100);
+      expect(res.body).toHaveProperty('currency', 'EUR');
+      expect(res.body).not.toHaveProperty('usdPrice');
+      expect(res.body).not.toHaveProperty('originalPrice');
+    });
+
+    it('does not attach usdPrice to INR packages on public routes', async () => {
+      query.mockResolvedValueOnce({ rows: [{ ...sampleRow, currency: 'INR' }] });
+      query.mockResolvedValueOnce({ rows: [{ value: { inrToUsdRate: 85, eurToInrRate: 90 } }] });
+
+      const res = await request(app).get('/api/packages');
+      expect(res.status).toBe(200);
+      expect(res.body[0]).toHaveProperty('price', 25000);
+      expect(res.body[0]).toHaveProperty('currency', 'INR');
+      expect(res.body[0]).not.toHaveProperty('usdPrice');
+    });
+
+    it('preserves basePrice, costPrice, and currency for admin token', async () => {
+      const eurRow = { ...sampleRow, id: 'pkg-eur', base_price: 3100, cost_price: 2200, currency: 'EUR' };
+      query.mockResolvedValueOnce({ rows: [eurRow] });
+      query.mockResolvedValueOnce({ rows: [{ value: { inrToUsdRate: 85, eurToInrRate: 90 } }] });
+
+      const token = jwt.sign({ id: 1, role: 'admin' }, process.env.JWT_SECRET);
+      const res = await request(app)
+        .get('/api/packages/pkg-eur')
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveProperty('basePrice', 3100);
+      expect(res.body).toHaveProperty('costPrice', 2200);
+      expect(res.body).toHaveProperty('currency', 'EUR');
+    });
+  });
 });

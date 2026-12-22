@@ -34,6 +34,16 @@ const enquirySchema = Joi.object({
       'number.min': 'At least 1 guest is required',
       'number.max': 'Maximum 50 guests allowed',
     }),
+  adults: Joi.number().integer().min(0).max(50).optional()
+    .messages({
+      'number.min': 'Adults cannot be negative',
+      'number.max': 'Maximum 50 adults allowed',
+    }),
+  children: Joi.number().integer().min(0).max(50).optional()
+    .messages({
+      'number.min': 'Children cannot be negative',
+      'number.max': 'Maximum 50 children allowed',
+    }),
   notes: Joi.string().trim().max(2000).allow('', null).default('')
     .messages({
       'string.max': 'Notes must not exceed 2000 characters',
@@ -90,6 +100,32 @@ export default function validateEnquiry(req, res, next) {
       message: 'Validation failed',
       errors: [{ field: 'phone', message: phoneCheck.error }],
     });
+  }
+
+  if (value.adults !== undefined || value.children !== undefined) {
+    const resolvedAdults = value.adults !== undefined ? value.adults : 1;
+    const resolvedChildren = value.children !== undefined ? value.children : 0;
+    const totalGuests = resolvedAdults + resolvedChildren;
+    if (totalGuests < 1) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Validation failed',
+        errors: [{ field: 'adults', message: 'At least 1 guest (adults + children) is required' }],
+      });
+    }
+    if (totalGuests > 50) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Validation failed',
+        errors: [{ field: 'guests', message: 'Maximum 50 guests allowed' }],
+      });
+    }
+    value.adults = resolvedAdults;
+    value.children = resolvedChildren;
+    value.guests = totalGuests;
+  } else {
+    value.adults = value.guests || 1;
+    value.children = 0;
   }
 
   req.validatedBody = value;

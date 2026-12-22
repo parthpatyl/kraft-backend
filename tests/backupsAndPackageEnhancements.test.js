@@ -101,7 +101,7 @@ describe('Package Enhancements (currency, specialNotes, visibility, days/nights)
     vi.clearAllMocks();
   });
 
-  it('maps currency, specialNotes, isPublished, days, nights and converts USD/EUR to INR for public', async () => {
+  it('maps currency, specialNotes, isPublished, days, nights and returns native price for USD/EUR on public routes', async () => {
     const pkgRow = {
       id: 'PKG-EUR-1',
       name: 'Alpine Escape',
@@ -136,9 +136,10 @@ describe('Package Enhancements (currency, specialNotes, visibility, days/nights)
       isPublished: true,
       days: 8,
       nights: 7,
-      price: 90000,
-      originalPrice: 1000
+      price: 1000
     });
+    expect(res.body[0]).not.toHaveProperty('originalPrice');
+    expect(res.body[0]).not.toHaveProperty('usdPrice');
   });
 
   it('toggles visibility via PATCH /api/packages/:id/visibility', async () => {

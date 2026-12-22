@@ -54,6 +54,10 @@ CREATE TABLE IF NOT EXISTS clients (
     wallet_balance NUMERIC(12,2) DEFAULT 0,
     notes TEXT,
     last_contact VARCHAR(50),
+    travel_destination VARCHAR(255),
+    travel_date DATE,
+    adults INTEGER NOT NULL DEFAULT 1,
+    children INTEGER NOT NULL DEFAULT 0,
     logs JSONB,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -97,6 +101,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     status VARCHAR(50) DEFAULT 'Pending',
     agent VARCHAR(100),
     guests INTEGER DEFAULT 1,
+    adults INTEGER NOT NULL DEFAULT 1,
+    children INTEGER NOT NULL DEFAULT 0,
     group_members JSONB DEFAULT '[]'::jsonb,
     notes TEXT,
     start_date DATE,
@@ -269,6 +275,8 @@ CREATE TABLE IF NOT EXISTS enquiries (
     destination VARCHAR(255) NOT NULL,
     travel_date DATE,
     guests INTEGER NOT NULL DEFAULT 1,
+    adults INTEGER NOT NULL DEFAULT 1,
+    children INTEGER NOT NULL DEFAULT 0,
     notes TEXT,
     preferences JSONB,
     status VARCHAR(20) DEFAULT 'logged',

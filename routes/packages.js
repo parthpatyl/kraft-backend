@@ -106,9 +106,7 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
 
   return {
     ...base,
-    price: convertedInr,
-    ...(currency !== 'INR' ? { originalPrice: rawPrice } : {}),
-    ...(convertedUsd !== undefined ? { usdPrice: convertedUsd } : {})
+    price: rawPrice
   };
 }
 

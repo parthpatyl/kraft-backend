@@ -5,6 +5,13 @@ import { validatePrice, validateInteger, validateNumber } from '../src/utils/val
 
 const router = Router();
 
+const SUPPORTED_CURRENCIES = new Set(['INR', 'USD', 'EUR']);
+
+function normalizeCurrency(val) {
+  const upper = typeof val === 'string' ? val.trim().toUpperCase() : 'INR';
+  return SUPPORTED_CURRENCIES.has(upper) ? upper : 'INR';
+}
+
 function mapDepartureToFrontend(row) {
   return {
     id: row.id,
@@ -14,6 +21,7 @@ function mapDepartureToFrontend(row) {
     packageDuration: row.package_duration,
     packageCardImage: row.package_card_image,
     packageBasePrice: row.package_base_price != null ? Number(row.package_base_price) : null,
+    packageCurrency: normalizeCurrency(row.package_currency),
     title: row.title,
     departureDate: row.departure_date,
     returnDate: row.return_date,
@@ -43,7 +51,8 @@ router.get('/', async (req, res, next) => {
               p.region AS package_region,
               p.duration AS package_duration,
               p.card_image AS package_card_image,
-              p.base_price AS package_base_price
+              p.base_price AS package_base_price,
+              p.currency AS package_currency
        FROM group_departures gd
        LEFT JOIN packages p ON p.id = gd.package_id`;
     const params = [];
@@ -75,7 +84,8 @@ router.get('/:id', async (req, res, next) => {
               p.region AS package_region,
               p.duration AS package_duration,
               p.card_image AS package_card_image,
-              p.base_price AS package_base_price
+              p.base_price AS package_base_price,
+              p.currency AS package_currency
        FROM group_departures gd
        LEFT JOIN packages p ON p.id = gd.package_id
        WHERE gd.id = $1`,
@@ -145,7 +155,8 @@ router.post('/', requirePermission('create:packages', 'write:packages'), async (
               p.region AS package_region,
               p.duration AS package_duration,
               p.card_image AS package_card_image,
-              p.base_price AS package_base_price
+              p.base_price AS package_base_price,
+              p.currency AS package_currency
        FROM group_departures gd
        LEFT JOIN packages p ON p.id = gd.package_id
        WHERE gd.id = $1`,
@@ -231,7 +242,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
               p.region AS package_region,
               p.duration AS package_duration,
               p.card_image AS package_card_image,
-              p.base_price AS package_base_price
+              p.base_price AS package_base_price,
+              p.currency AS package_currency
        FROM group_departures gd
        LEFT JOIN packages p ON p.id = gd.package_id
        WHERE gd.id = $1`,
@@ -252,7 +264,8 @@ router.delete('/:id', requirePermission('delete:packages'), async (req, res, nex
               p.region AS package_region,
               p.duration AS package_duration,
               p.card_image AS package_card_image,
-              p.base_price AS package_base_price
+              p.base_price AS package_base_price,
+              p.currency AS package_currency
        FROM group_departures gd
        LEFT JOIN packages p ON p.id = gd.package_id
        WHERE gd.id = $1`,

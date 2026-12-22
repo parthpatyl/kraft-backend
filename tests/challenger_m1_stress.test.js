@@ -218,6 +218,7 @@ describe('Milestone 1 Challenger Stress Suite', () => {
         packageDuration: '3 Days',
         packageCardImage: null,
         packageBasePrice: null,
+        packageCurrency: 'INR',
         title: null,
         departureDate: '2026-11-01',
         returnDate: null,

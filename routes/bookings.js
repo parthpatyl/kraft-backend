@@ -11,9 +11,30 @@ import { renderAuthEmail } from '../src/utils/authEmails.js';
 import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
-import { validateEmail, validatePhone, validateName, validatePrice, validateGuests } from '../src/utils/validation.js';
+import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger } from '../src/utils/validation.js';
 
 const router = Router();
+
+const SUPPORTED_CURRENCIES = new Set(['INR', 'USD', 'EUR']);
+
+function normalizeCurrency(val) {
+  const upper = typeof val === 'string' ? val.trim().toUpperCase() : 'INR';
+  return SUPPORTED_CURRENCIES.has(upper) ? upper : 'INR';
+}
+
+function getCurrencySymbol(currency) {
+  const code = normalizeCurrency(currency);
+  if (code === 'EUR') return '€';
+  if (code === 'USD') return '$';
+  return '₹';
+}
+
+function getCurrencyLocale(currency) {
+  const code = normalizeCurrency(currency);
+  if (code === 'EUR') return 'en-IE';
+  if (code === 'USD') return 'en-US';
+  return 'en-IN';
+}
 
 export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
   const amount = Number(row.amount) || 0;
@@ -21,6 +42,7 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
   const netAmount = Number(row.net_amount) || 0;
   const discountValue = Number(row.discount_value) || 0;
   const rate = inrToUsdRate > 0 ? inrToUsdRate : 0;
+  const currency = normalizeCurrency(row.package_currency ?? row.currency);
 
   return {
     id: row.id,
@@ -32,6 +54,7 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
     clientStatus: row.client_status || 'Active',
     package: row.package_name,
     package_id: row.package_id,
+    currency,
     departureId: row.departure_id || null,
     amount,
     taxAmount,
@@ -42,6 +65,8 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
     status: row.status,
     agent: row.agent || 'Unassigned',
     guests: row.guests || 1,
+    adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
+    children: row.children != null ? Number(row.children) : 0,
     groupMembers: row.group_members || [],
     notes: row.notes || '',
     startDate: row.start_date,
@@ -51,7 +76,7 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
     cancellationReason: row.cancellation_reason || null,
     leadSource: row.lead_source || null,
     referralName: row.referral_name || null,
-    ...(rate ? {
+    ...(rate && currency === 'INR' ? {
       usdAmount: Math.round(amount / rate * 100) / 100,
       usdTaxAmount: Math.round(taxAmount / rate * 100) / 100,
       usdNetAmount: Math.round(netAmount / rate * 100) / 100,
@@ -77,9 +102,11 @@ router.get('/', requirePermission('read:bookings'), async (req, res, next) => {
   try {
     const [result, settingsRes] = await Promise.all([
       query(`
-        SELECT b.*, c.email AS client_email, c.phone AS client_phone, c.tier AS client_tier, c.status AS client_status
+        SELECT b.*, c.email AS client_email, c.phone AS client_phone, c.tier AS client_tier, c.status AS client_status,
+               p.currency AS package_currency
         FROM bookings b
         LEFT JOIN clients c ON b.client_id = c.id
+        LEFT JOIN packages p ON b.package_id = p.id
         ORDER BY b.created_at DESC
       `),
       query("SELECT value FROM settings WHERE key = 'agency_settings'")
@@ -101,6 +128,8 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     status,
     agent,
     guests,
+    adults,
+    children,
     groupMembers,
     notes,
     startDate,
@@ -130,24 +159,57 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     }
   }
 
-  if (guests !== undefined && guests !== null && guests !== '') {
+  const hasAdults = adults !== undefined && adults !== null && adults !== '';
+  const hasChildren = children !== undefined && children !== null && children !== '';
+
+  if (hasAdults) {
+    const adultsCheck = validateInteger(adults, { min: 0, max: 500, fieldName: 'Adults' });
+    if (!adultsCheck.isValid) {
+      return res.status(400).json({ error: adultsCheck.error, field: 'adults' });
+    }
+  }
+
+  if (hasChildren) {
+    const childrenCheck = validateInteger(children, { min: 0, max: 500, fieldName: 'Children' });
+    if (!childrenCheck.isValid) {
+      return res.status(400).json({ error: childrenCheck.error, field: 'children' });
+    }
+  }
+
+  if (!hasAdults && !hasChildren && guests !== undefined && guests !== null && guests !== '') {
     const guestsCheck = validateGuests(guests);
     if (!guestsCheck.isValid) {
       return res.status(400).json({ error: guestsCheck.error, field: 'guests' });
     }
   }
 
-  const guestCount = parseInt(guests) || 1;
+  let resolvedAdults;
+  let resolvedChildren;
+  let guestCount;
+  if (hasAdults || hasChildren) {
+    resolvedAdults = hasAdults ? parseInt(adults, 10) : 1;
+    resolvedChildren = hasChildren ? parseInt(children, 10) : 0;
+    guestCount = resolvedAdults + resolvedChildren;
+    if (guestCount < 1) {
+      return res.status(400).json({ error: 'At least 1 guest (adults + children) is required', field: 'adults' });
+    }
+  } else {
+    guestCount = parseInt(guests, 10) || 1;
+    resolvedAdults = guestCount;
+    resolvedChildren = 0;
+  }
 
   let clientId = null;
   let packageId = null;
+  let packageCurrency = 'INR';
   try {
     const clientRes = await query('SELECT id FROM clients WHERE name = $1', [client]);
     clientId = clientRes.rows[0]?.id || null;
 
-    const pkgRes = await query('SELECT id, name, slots_booked, slots_total FROM packages WHERE name = $1', [packageName]);
+    const pkgRes = await query('SELECT id, name, slots_booked, slots_total, currency FROM packages WHERE name = $1', [packageName]);
     const packageItem = pkgRes.rows[0];
     packageId = packageItem?.id || null;
+    packageCurrency = normalizeCurrency(packageItem?.currency);
   } catch (error) {
     return next(error);
   }
@@ -184,8 +246,8 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     }
 
     const insResult = await dbClient.query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
       RETURNING *
     `, [
       id, client, clientId, packageName, packageId, departureId,
@@ -197,7 +259,9 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
       JSON.stringify(specialDirectives || []),
       cancellationReason,
       leadSource,
-      referralName
+      referralName,
+      resolvedAdults,
+      resolvedChildren
     ]);
 
     // Log to client logs
@@ -221,7 +285,10 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     const postSettingsRes = await query("SELECT value FROM settings WHERE key = 'agency_settings'");
     const postInrToUsdRate = postSettingsRes.rows[0]?.value?.inrToUsdRate || 0;
 
-    res.status(201).json(mapBookingToFrontend(insResult.rows[0], { inrToUsdRate: postInrToUsdRate }));
+    res.status(201).json(mapBookingToFrontend({
+      ...insResult.rows[0],
+      package_currency: packageCurrency
+    }, { inrToUsdRate: postInrToUsdRate }));
   } catch (error) {
     if (began) await dbClient.query('ROLLBACK');
     next(error);
@@ -243,6 +310,8 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
     status,
     agent,
     guests,
+    adults,
+    children,
     groupMembers,
     notes,
     startDate,
@@ -259,6 +328,21 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
     referral_name: inputReferralNameSnake
   } = req.body;
 
+  const hasAdults = adults !== undefined && adults !== null && adults !== '';
+  const hasChildren = children !== undefined && children !== null && children !== '';
+  if (hasAdults) {
+    const adultsCheck = validateInteger(adults, { min: 0, max: 500, fieldName: 'Adults' });
+    if (!adultsCheck.isValid) {
+      return res.status(400).json({ error: adultsCheck.error, field: 'adults' });
+    }
+  }
+  if (hasChildren) {
+    const childrenCheck = validateInteger(children, { min: 0, max: 500, fieldName: 'Children' });
+    if (!childrenCheck.isValid) {
+      return res.status(400).json({ error: childrenCheck.error, field: 'children' });
+    }
+  }
+
   let current;
   try {
     const currentBookingRes = await query('SELECT * FROM bookings WHERE id = $1', [id]);
@@ -268,6 +352,27 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
     current = currentBookingRes.rows[0];
   } catch (error) {
     return next(error);
+  }
+
+  let resolvedAdults;
+  let resolvedChildren;
+  let newGuestCount;
+  if (hasAdults || hasChildren) {
+    resolvedAdults = hasAdults ? parseInt(adults, 10) : (current.adults != null ? Number(current.adults) : (current.guests || 1));
+    resolvedChildren = hasChildren ? parseInt(children, 10) : (current.children != null ? Number(current.children) : 0);
+    newGuestCount = resolvedAdults + resolvedChildren;
+    if (newGuestCount < 1) {
+      return res.status(400).json({ error: 'At least 1 guest (adults + children) is required', field: 'adults' });
+    }
+  } else {
+    newGuestCount = guests !== undefined ? (parseInt(guests) || 1) : (current.guests || 1);
+    if (guests !== undefined && newGuestCount !== (current.guests || 1)) {
+      resolvedAdults = newGuestCount;
+      resolvedChildren = 0;
+    } else {
+      resolvedAdults = current.adults != null ? Number(current.adults) : (current.guests || 1);
+      resolvedChildren = current.children != null ? Number(current.children) : 0;
+    }
   }
 
   // Pricing change detection — operations changes need approval
@@ -329,7 +434,6 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
 
     let updatedPackageName = packageName !== undefined ? packageName : current.package_name;
     let updatedPackageId = current.package_id;
-    const newGuestCount = guests !== undefined ? (parseInt(guests) || 1) : (current.guests || 1);
     const oldGuestCount = current.guests || 1;
 
     const cancellationReason = inputCancellationReason !== undefined
@@ -497,8 +601,10 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
         departure_id = $20,
         cancellation_reason = $21,
         lead_source = $22,
-        referral_name = $23
-      WHERE id = $24
+        referral_name = $23,
+        adults = $24,
+        children = $25
+      WHERE id = $26
       RETURNING *
     `, [
       updatedClientName, updatedClientId,
@@ -518,6 +624,8 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
       cancellationReason,
       leadSource,
       referralName,
+      resolvedAdults,
+      resolvedChildren,
       id
     ]);
 
@@ -563,12 +671,17 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
     await dbClient.query('COMMIT');
     began = false;
 
-    const putSettingsRes = await query("SELECT value FROM settings WHERE key = 'agency_settings'");
+    const [putSettingsRes, putPkgRes] = await Promise.all([
+      query("SELECT value FROM settings WHERE key = 'agency_settings'"),
+      updatedPackageId ? query('SELECT currency FROM packages WHERE id = $1', [updatedPackageId]) : Promise.resolve({ rows: [] })
+    ]);
     const putInrToUsdRate = putSettingsRes.rows[0]?.value?.inrToUsdRate || 0;
+    const putPackageCurrency = normalizeCurrency(putPkgRes.rows[0]?.currency);
 
     res.json(mapBookingToFrontend({
       ...updResult.rows[0],
-      client_status: clientStatusForMapping
+      client_status: clientStatusForMapping,
+      package_currency: putPackageCurrency
     }, { inrToUsdRate: putInrToUsdRate }));
   } catch (error) {
     if (began) await dbClient.query('ROLLBACK');
@@ -693,10 +806,17 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
     await dbClient.query('COMMIT');
     began = false;
 
-    const delSettingsRes = await query("SELECT value FROM settings WHERE key = 'agency_settings'");
+    const [delSettingsRes, delPkgRes] = await Promise.all([
+      query("SELECT value FROM settings WHERE key = 'agency_settings'"),
+      booking.package_id ? query('SELECT currency FROM packages WHERE id = $1', [booking.package_id]) : Promise.resolve({ rows: [] })
+    ]);
     const delInrToUsdRate = delSettingsRes.rows[0]?.value?.inrToUsdRate || 0;
+    const delPackageCurrency = normalizeCurrency(delPkgRes.rows[0]?.currency);
 
-    res.json({ message: 'Booking deleted successfully', booking: mapBookingToFrontend(booking, { inrToUsdRate: delInrToUsdRate }) });
+    res.json({
+      message: 'Booking deleted successfully',
+      booking: mapBookingToFrontend({ ...booking, package_currency: delPackageCurrency }, { inrToUsdRate: delInrToUsdRate })
+    });
   } catch (error) {
     if (began) await dbClient.query('ROLLBACK');
     next(error);
@@ -707,7 +827,7 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
 
 // PUBLIC POST booking/inquiry (from Customer Site)
 router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
-  let { name, email, phone, packageId, startDate, endDate, guests, groupMembers, notes, departureId } = req.body;
+  let { name, email, phone, packageId, startDate, endDate, guests, adults, children, groupMembers, notes, departureId } = req.body;
 
   const leadSource = req.body.leadSource || req.body.lead_source || null;
   const referralName = req.body.referralName || req.body.referral_name || null;
@@ -739,11 +859,48 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
   email = emailCheck.normalized;
   phone = phoneCheck.formatted;
 
-  if (!isItineraryDownload && guests !== undefined && guests !== null && guests !== '') {
-    const guestsCheck = validateGuests(guests);
-    if (!guestsCheck.isValid) {
-      return res.status(400).json({ error: guestsCheck.error, field: 'guests' });
+  const hasAdults = adults !== undefined && adults !== null && adults !== '';
+  const hasChildren = children !== undefined && children !== null && children !== '';
+
+  if (!isItineraryDownload) {
+    if (hasAdults) {
+      const adultsCheck = validateInteger(adults, { min: 0, max: 500, fieldName: 'Adults' });
+      if (!adultsCheck.isValid) {
+        return res.status(400).json({ error: adultsCheck.error, field: 'adults' });
+      }
     }
+    if (hasChildren) {
+      const childrenCheck = validateInteger(children, { min: 0, max: 500, fieldName: 'Children' });
+      if (!childrenCheck.isValid) {
+        return res.status(400).json({ error: childrenCheck.error, field: 'children' });
+      }
+    }
+    if (!hasAdults && !hasChildren && guests !== undefined && guests !== null && guests !== '') {
+      const guestsCheck = validateGuests(guests);
+      if (!guestsCheck.isValid) {
+        return res.status(400).json({ error: guestsCheck.error, field: 'guests' });
+      }
+    }
+  }
+
+  let resolvedAdults;
+  let resolvedChildren;
+  let guestCount;
+  if (hasAdults || hasChildren) {
+    resolvedAdults = hasAdults ? (parseInt(adults, 10) || 0) : 1;
+    resolvedChildren = hasChildren ? (parseInt(children, 10) || 0) : 0;
+    guestCount = resolvedAdults + resolvedChildren;
+    if (!isItineraryDownload && guestCount < 1) {
+      return res.status(400).json({ error: 'At least 1 guest (adults + children) is required', field: 'adults' });
+    }
+    if (isItineraryDownload && guestCount < 1) {
+      resolvedAdults = 1;
+      guestCount = 1;
+    }
+  } else {
+    guestCount = parseInt(guests, 10) || 1;
+    resolvedAdults = guestCount;
+    resolvedChildren = 0;
   }
 
   if (req.body.estimatedAmount !== undefined && req.body.estimatedAmount !== null && req.body.estimatedAmount !== '') {
@@ -806,6 +963,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
   let packageDuration = null;
   let packageIsBespoke = false;
   let packageTaxRate = null;
+  let packageCurrency = 'INR';
   let departurePriceModifier = 0;
 
   try {
@@ -834,8 +992,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       packageIdSelected = packageItem.id;
       packageDuration = packageItem.duration;
       packageIsBespoke = packageItem.is_bespoke || false;
+      packageCurrency = normalizeCurrency(packageItem.currency);
 
-      const guestCount = parseInt(guests) || 1;
       const basePerGuest = (Number(packageItem.base_price) || 0) + departurePriceModifier;
       numericAmount = basePerGuest * guestCount;
       packageTaxRate = packageItem.tax_rate !== null ? Number(packageItem.tax_rate) : null;
@@ -844,7 +1002,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     return next(error);
   }
 
-  const guestCount = parseInt(guests) || 1;
+  const currencySymbol = getCurrencySymbol(packageCurrency);
+  const currencyLocale = getCurrencyLocale(packageCurrency);
 
   // Safety net: clamp end_date for standard packages to match their duration
   if (packageIdSelected && !packageIsBespoke && packageDuration) {
@@ -908,13 +1067,24 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     began = true;
 
     // 2. Find or create client profile
+    const travelDestination = (packageId === 'custom-other' && req.body.customDestination)
+      ? req.body.customDestination.trim()
+      : packageNameSelected;
+    const travelDate = startDate ? String(startDate).split('T')[0] : null;
     let client;
     const clientSearch = await dbClient.query('SELECT * FROM clients WHERE email = $1', [email]);
     if (clientSearch.rows.length > 0) {
       client = clientSearch.rows[0];
       await dbClient.query(
-        'UPDATE clients SET historical_bookings_count = historical_bookings_count + 1, last_contact = $1 WHERE id = $2',
-        [new Date().toISOString().split('T')[0], client.id]
+        `UPDATE clients
+         SET historical_bookings_count = historical_bookings_count + 1,
+             last_contact = $1,
+             travel_destination = $2,
+             travel_date = $3,
+             adults = $4,
+             children = $5
+         WHERE id = $6`,
+        [new Date().toISOString().split('T')[0], travelDestination, travelDate, resolvedAdults, resolvedChildren, client.id]
       );
     } else {
       const newClientId = `C-${crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
@@ -922,8 +1092,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       const initialLogs = [{ time: timestamp, text: 'System: Client profile initialized from online inquiry' }];
 
       const newClientRes = await dbClient.query(
-        `INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+        `INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs, travel_destination, travel_date, adults, children)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
          RETURNING *`,
         [
           newClientId, name, email, phone || '',
@@ -935,7 +1105,11 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
           JSON.stringify({ name: 'Not Listed', phone: 'Not Listed', relation: 'Not Listed' }),
           0, 'Online inquiry submitted.',
           timestamp.split(' ')[0],
-          JSON.stringify(initialLogs)
+          JSON.stringify(initialLogs),
+          travelDestination,
+          travelDate,
+          resolvedAdults,
+          resolvedChildren
         ]
       );
       client = newClientRes.rows[0];
@@ -972,8 +1146,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     // 4. Create the booking inquiry
     const finalLeadSource = leadSource || (isItineraryDownload ? 'Itinerary Download' : null);
     const bookingRes = await dbClient.query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
       RETURNING *
     `, [
       bookingId, client.name, client.id,
@@ -985,7 +1159,9 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       startDate || null, endDate || null,
       JSON.stringify({ quoteSent: true, depositPaid: false, flightsConfirmed: false, finalPayment: false }),
       finalLeadSource,
-      referralName
+      referralName,
+      resolvedAdults,
+      resolvedChildren
     ]);
 
     // 5. Append system log to client
@@ -996,7 +1172,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       ? `System: Captured lead via Itinerary Download for "${packageNameSelected}" (Booking ID: ${bookingId})`
       : `System: Submitted online inquiry for "${packageNameSelected}" (Booking ID: ${bookingId}, Guests: ${guestCount})`;
     if (discountType === 'group') {
-      logText += ` — Group discount of ${discountPercent}% applied (₹${discountValue.toLocaleString('en-IN')} off)`;
+      logText += ` — Group discount of ${discountPercent}% applied (${currencySymbol}${discountValue.toLocaleString(currencyLocale)} off)`;
     }
     const updatedLogs = [
       { time: timestamp, text: logText },
@@ -1025,8 +1201,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
             { label: 'Client Name', value: name.trim() },
             { label: 'Client Email', value: `<a href="mailto:${email}" style="color: #b45309; text-decoration: none;">${email}</a>` },
             { label: 'Phone', value: `<a href="tel:${cleanPhone}" style="color: #1c1917; text-decoration: none;">${cleanPhone}</a>`, mono: true },
-            { label: 'Guests / Date', value: `${guestCount} Guests &bull; ${startDate || 'Flexible'}` },
-            { label: 'Net Amount', value: `₹${netAmount.toLocaleString('en-IN')}` },
+            { label: 'Guests / Date', value: `${guestCount} Guests (${resolvedAdults} Adults, ${resolvedChildren} Children) &bull; ${startDate || 'Flexible'}` },
+            { label: 'Net Amount', value: `${currencySymbol}${netAmount.toLocaleString(currencyLocale)}` },
             ...(notes ? [{ label: 'Special Notes', value: notes }] : []),
           ],
           ctaLabel: 'View in Portal',
@@ -1035,7 +1211,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
           secondaryCtaUrl: waLink,
           footerNote: 'Respond promptly to confirm availability and share a tailored itinerary.',
         }),
-        text: `New booking inquiry from ${name.trim()} (${email}, ${cleanPhone}) for ${packageNameSelected}. Booking ID: ${bookingId}. Guests: ${guestCount}. Value: ₹${netAmount}.`
+        text: `New booking inquiry from ${name.trim()} (${email}, ${cleanPhone}) for ${packageNameSelected}. Booking ID: ${bookingId}. Guests: ${guestCount}. Value: ${currencySymbol}${netAmount.toLocaleString(currencyLocale)}.`
       }).catch(err => {
         logger.warn('Direct SMTP admin alert failed', { error: err.message });
       });
@@ -1054,6 +1230,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
         : packageNameSelected,
       travelDate: startDate,
       guests: guestCount,
+      adults: resolvedAdults,
+      children: resolvedChildren,
       notes: notes || '',
       submittedAt: new Date().toISOString(),
     }).catch((err) => {
@@ -1062,8 +1240,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
 
     // 7. Create enquiry status record so BK-* IDs have trackable status
     query(
-      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, status, submitted_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'logged', $9)
+      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, status, submitted_at, adults, children)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'logged', $9, $10, $11)
        ON CONFLICT (id) DO NOTHING`,
       [
         bookingId,
@@ -1077,6 +1255,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
         guestCount,
         notes || '',
         new Date().toISOString(),
+        resolvedAdults,
+        resolvedChildren,
       ]
     ).catch((err) => {
       logger.error('Failed to create enquiry status record for BK-* booking', { bookingId, error: err.message });
@@ -1086,7 +1266,10 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       message: discountType === 'group'
         ? `Booking inquiry submitted successfully! A ${discountPercent}% group discount has been applied.`
         : 'Booking inquiry submitted successfully!',
-      booking: mapBookingToFrontend(bookingRes.rows[0], { inrToUsdRate })
+      booking: mapBookingToFrontend({
+        ...bookingRes.rows[0],
+        package_currency: packageCurrency
+      }, { inrToUsdRate })
     });
   } catch (error) {
     if (began) await dbClient.query('ROLLBACK');
