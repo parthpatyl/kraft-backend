@@ -7,7 +7,7 @@ import { roleHas } from '../middleware/permissions.js';
 import { notifyAll } from '../middleware/notify.js';
 import { processEnquiryEmails } from '../src/services/emailQueue.js';
 import { sendEmail } from '../src/services/emailService.js';
-import { renderAuthEmail } from '../src/utils/authEmails.js';
+import { renderAuthEmail, escapeHtml } from '../src/utils/authEmails.js';
 import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
@@ -202,19 +202,30 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
   let clientId = null;
   let packageId = null;
   let packageCurrency = 'INR';
+  let expectedAmount = null;
   try {
     const clientRes = await query('SELECT id FROM clients WHERE name = $1', [client]);
     clientId = clientRes.rows[0]?.id || null;
 
-    const pkgRes = await query('SELECT id, name, slots_booked, slots_total, currency FROM packages WHERE name = $1', [packageName]);
+    const pkgRes = await query('SELECT id, name, base_price, slots_booked, slots_total, currency FROM packages WHERE name = $1', [packageName]);
     const packageItem = pkgRes.rows[0];
     packageId = packageItem?.id || null;
     packageCurrency = normalizeCurrency(packageItem?.currency);
+
+    let depModifier = 0;
+    if (departureId) {
+      const depRes = await query('SELECT price_modifier FROM group_departures WHERE id = $1', [departureId]);
+      depModifier = Number(depRes.rows?.[0]?.price_modifier) || 0;
+    }
+    if (packageItem && packageItem.base_price != null) {
+      expectedAmount = (Number(packageItem.base_price) + depModifier) * guestCount;
+    }
   } catch (error) {
     return next(error);
   }
 
-  const numericAmount = parseFloat(amount) || 0;
+  const hasExplicitAmount = amount !== undefined && amount !== null && amount !== '';
+  const numericAmount = hasExplicitAmount ? (parseFloat(amount) || 0) : (expectedAmount ?? 0);
   const taxAmount = Math.round(numericAmount * 0.05 * 100) / 100;
   const netAmount = numericAmount + taxAmount;
 
@@ -224,6 +235,69 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     for (let i = 1; i < guestCount; i++) {
       members.push({ name: `Guest ${i + 1}` });
     }
+  }
+
+  // Operations users lacking write:bookings.pricing require admin approval when creating a booking with a custom amount
+  const hasCustomPricingOnCreate = !roleHas(req.user.role, 'write:bookings.pricing')
+    && hasExplicitAmount
+    && (expectedAmount === null ? numericAmount > 0 : Math.abs(numericAmount - expectedAmount) > 0.01);
+
+  if (hasCustomPricingOnCreate) {
+    const approvalPayload = {
+      kind: 'create:booking',
+      entityId: id,
+      after: {
+        id,
+        client,
+        clientId,
+        packageName,
+        packageId,
+        departureId,
+        amount: numericAmount,
+        taxAmount,
+        netAmount,
+        date: date || null,
+        status: status || 'Pending',
+        agent: agent || 'Unassigned',
+        guests: guestCount,
+        adults: resolvedAdults,
+        children: resolvedChildren,
+        groupMembers: members,
+        notes: notes || '',
+        startDate: startDate || null,
+        endDate: endDate || null,
+        progress: progress || { quoteSent: true, depositPaid: false, flightsConfirmed: false, finalPayment: false },
+        specialDirectives: specialDirectives || [],
+        cancellationReason,
+        leadSource,
+        referralName,
+      },
+      expectedAmount,
+    };
+
+    const aprId = `APR-${crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
+    await query(
+      `INSERT INTO approvals (id, action, entity_type, entity_id, requested_by, payload, reason)
+       VALUES ($1, 'create:booking', 'booking', $2, $3, $4, $5)`,
+      [aprId, id, req.user.id, JSON.stringify(approvalPayload), 'Custom booking pricing on creation requires admin approval']
+    );
+
+    const adminUsers = await query("SELECT id, email, name FROM users WHERE role = 'admin'");
+    for (const admin of adminUsers.rows) {
+      await notifyAll({
+        userId: admin.id,
+        userEmail: admin.email,
+        message: `Operations user submitted custom-priced booking ${id} (${packageName}) for approval.`,
+        subject: `Approval Needed — New Custom-Priced Booking ${id}`,
+        link: 'tab:approvals?status=pending'
+      });
+    }
+
+    return res.status(202).json({
+      approvalPending: true,
+      approvalId: aprId,
+      message: 'Custom booking pricing requires admin approval. An approval request has been submitted.'
+    });
   }
 
   const dbClient = await getClient();
@@ -1199,8 +1273,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
           details: [
             { label: 'Reference ID', value: bookingId, mono: true },
             { label: 'Client Name', value: name.trim() },
-            { label: 'Client Email', value: `<a href="mailto:${email}" style="color: #b45309; text-decoration: none;">${email}</a>` },
-            { label: 'Phone', value: `<a href="tel:${cleanPhone}" style="color: #1c1917; text-decoration: none;">${cleanPhone}</a>`, mono: true },
+            { label: 'Client Email', value: `<a href="mailto:${escapeHtml(email)}" style="color: #b45309; text-decoration: none;">${escapeHtml(email)}</a>`, rawHtml: true },
+            { label: 'Phone', value: `<a href="tel:${escapeHtml(cleanPhone)}" style="color: #1c1917; text-decoration: none;">${escapeHtml(cleanPhone)}</a>`, mono: true, rawHtml: true },
             { label: 'Guests / Date', value: `${guestCount} Guests (${resolvedAdults} Adults, ${resolvedChildren} Children) &bull; ${startDate || 'Flexible'}` },
             { label: 'Net Amount', value: `${currencySymbol}${netAmount.toLocaleString(currencyLocale)}` },
             ...(notes ? [{ label: 'Special Notes', value: notes }] : []),

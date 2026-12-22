@@ -36,26 +36,14 @@ router.post('/', publicFormLimiter, async (req, res, next) => {
       return res.status(400).json({ error: validationError });
     }
 
-    if (perPersonRate !== undefined && perPersonRate !== null && perPersonRate !== '') {
-      const rateCheck = validatePrice(perPersonRate, 'Per person rate');
-      if (!rateCheck.isValid) return res.status(400).json({ error: rateCheck.error, field: 'perPersonRate' });
-    }
-    if (groupSize !== undefined && groupSize !== null && groupSize !== '') {
+    const msg = (message || '').slice(0, 1000);
+    const groupSizeMatch = msg.match(/Estimated Group Size:\s*(\d+)/);
+    const groupSize = groupSizeMatch ? parseInt(groupSizeMatch[1], 10) : null;
+
+    if (groupSize !== null) {
       const groupCheck = validateInteger(groupSize, { min: 1, fieldName: 'Group size' });
       if (!groupCheck.isValid) return res.status(400).json({ error: groupCheck.error, field: 'groupSize' });
     }
-    if (taxRate !== undefined && taxRate !== null && taxRate !== '') {
-      const taxCheck = validatePercentage(taxRate, 'Tax rate');
-      if (!taxCheck.isValid) return res.status(400).json({ error: taxCheck.error, field: 'taxRate' });
-    }
-    if (discountValue !== undefined && discountValue !== null && discountValue !== '') {
-      const discCheck = validateNumber(discountValue, { min: 0, fieldName: 'Discount value' });
-      if (!discCheck.isValid) return res.status(400).json({ error: discCheck.error, field: 'discountValue' });
-    }
-
-    const msg = (message || '').slice(0, 1000);
-    const groupSizeMatch = msg.match(/Estimated Group Size:\s*(\d+)/);
-    const groupSize = groupSizeMatch ? parseInt(groupSizeMatch[1]) : null;
 
     let perPersonRate = null;
     const pkgMatch = msg.match(/Selected Destination\/Package:\s*(.+)/);
@@ -69,6 +57,11 @@ router.post('/', publicFormLimiter, async (req, res, next) => {
       if (pkgResult.rows.length > 0) {
         perPersonRate = pkgResult.rows[0].starting_price;
       }
+    }
+
+    if (perPersonRate !== undefined && perPersonRate !== null && perPersonRate !== '') {
+      const rateCheck = validatePrice(perPersonRate, 'Per person rate');
+      if (!rateCheck.isValid) return res.status(400).json({ error: rateCheck.error, field: 'perPersonRate' });
     }
 
     const result = await query(

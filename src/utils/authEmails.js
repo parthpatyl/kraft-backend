@@ -48,9 +48,46 @@ export function sanitizeBaseUrl(rawUrl, fallbackOrigin = '') {
   }
 }
 
+export function escapeHtml(str) {
+  if (str === undefined || str === null) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function sanitizeEmailHref(url, fallback = '#') {
+  if (!url || typeof url !== 'string') return fallback;
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed) || /^tel:/i.test(trimmed)) {
+    return escapeHtml(trimmed);
+  }
+  return fallback;
+}
+
+export function isTrustedAdminOrigin(origin) {
+  if (!origin || typeof origin !== 'string') return false;
+  const clean = origin.trim().replace(/\/+$/, '');
+  const envAllowed = [
+    emailConfig.adminUrl,
+    emailConfig.appUrl,
+    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',') : []),
+  ]
+    .map((v) => String(v || '').trim().replace(/^['"]+|['"]+$/g, '').replace(/\/+$/, ''))
+    .filter(Boolean);
+  if (envAllowed.includes(clean)) return true;
+  if (/^https:\/\/(?:agency\.|www\.)?kraftyourtrip\.com$/i.test(clean)) return true;
+  if (/^https:\/\/travel-agency-dash(-[a-z0-9-]+)?\.vercel\.app$/i.test(clean)) return true;
+  if (process.env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?$/i.test(clean)) return true;
+  return false;
+}
+
 export function getAdminBaseUrl(req = null) {
-  const origin = req?.headers?.origin ? String(req.headers.origin).trim() : '';
-  return sanitizeBaseUrl(emailConfig.adminUrl, origin);
+  const rawOrigin = req?.headers?.origin ? String(req.headers.origin).trim() : '';
+  const trustedOrigin = isTrustedAdminOrigin(rawOrigin) ? rawOrigin : '';
+  return sanitizeBaseUrl(emailConfig.adminUrl, trustedOrigin);
 }
 
 export function renderAuthEmail({
@@ -68,13 +105,24 @@ export function renderAuthEmail({
 }) {
   const detailRows = details
     .map(
-      ({ label, value, mono }, idx) => `
+      ({ label, value, mono, rawHtml }, idx) => `
         <tr>
-          <td style="padding: 10px 16px; color: #78716c; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; width: 36%; vertical-align: top; ${idx < details.length - 1 ? 'border-bottom: 1px solid #e7e5e4;' : ''}">${label}</td>
-          <td style="padding: 10px 16px; color: #1c1917; font-size: 13px; font-weight: 600; ${idx < details.length - 1 ? 'border-bottom: 1px solid #e7e5e4;' : ''} ${mono ? 'font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' : ''}">${value}</td>
+          <td style="padding: 10px 16px; color: #78716c; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; width: 36%; vertical-align: top; ${idx < details.length - 1 ? 'border-bottom: 1px solid #e7e5e4;' : ''}">${escapeHtml(label)}</td>
+          <td style="padding: 10px 16px; color: #1c1917; font-size: 13px; font-weight: 600; ${idx < details.length - 1 ? 'border-bottom: 1px solid #e7e5e4;' : ''} ${mono ? 'font-family: ui-monospace, SFMono-Regular, Menlo, monospace;' : ''}">${rawHtml ? value : escapeHtml(value)}</td>
         </tr>`
     )
     .join('');
+
+  const safePortalTag = escapeHtml(portalTag);
+  const safeBadge = escapeHtml(badge);
+  const safeTitle = escapeHtml(title);
+  const safeIntro = escapeHtml(intro);
+  const safeCode = highlightCode ? escapeHtml(highlightCode) : '';
+  const safeCtaLabel = ctaLabel ? escapeHtml(ctaLabel) : '';
+  const safeCtaUrl = ctaUrl ? sanitizeEmailHref(ctaUrl) : '';
+  const safeSecondaryLabel = secondaryCtaLabel ? escapeHtml(secondaryCtaLabel) : '';
+  const safeSecondaryUrl = secondaryCtaUrl ? sanitizeEmailHref(secondaryCtaUrl) : '';
+  const safeFooter = footerNote ? escapeHtml(footerNote) : '';
 
   return `
     <div style="margin: 0; padding: 24px 12px; background-color: #f5f5f4;">
@@ -87,7 +135,7 @@ export function renderAuthEmail({
                   KRAFT YOUR TRIP
                 </td>
                 <td align="right" style="font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: #d6d3d1;">
-                  ${portalTag}
+                  ${safePortalTag}
                 </td>
               </tr>
             </table>
@@ -95,13 +143,13 @@ export function renderAuthEmail({
         </tr>
         <tr>
           <td style="padding: 32px 28px;">
-            <div style="display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: #92400e; background-color: #fef3c7; border: 1px solid #f59e0b; padding: 4px 10px; margin-bottom: 16px;">${badge}</div>
-            <h2 style="color: #111827; margin: 0 0 12px 0; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em;">${title}</h2>
-            <p style="color: #44403c; font-size: 14px; margin: 0 0 22px 0; line-height: 1.65;">${intro}</p>
+            <div style="display: inline-block; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.14em; color: #92400e; background-color: #fef3c7; border: 1px solid #f59e0b; padding: 4px 10px; margin-bottom: 16px;">${safeBadge}</div>
+            <h2 style="color: #111827; margin: 0 0 12px 0; font-size: 21px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em;">${safeTitle}</h2>
+            <p style="color: #44403c; font-size: 14px; margin: 0 0 22px 0; line-height: 1.65;">${safeIntro}</p>
             ${
-              highlightCode
+              safeCode
                 ? `<div style="background-color: #fafaf9; border: 1px solid #e7e5e4; border-left: 3px solid #1c1917; padding: 18px; text-align: center; margin-bottom: 24px;">
-                    <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 800; letter-spacing: 0.25em; color: #1c1917;">${highlightCode}</span>
+                    <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 30px; font-weight: 800; letter-spacing: 0.25em; color: #1c1917;">${safeCode}</span>
                   </div>`
                 : ''
             }
@@ -111,17 +159,17 @@ export function renderAuthEmail({
                 : ''
             }
             ${
-              ctaLabel && ctaUrl
+              safeCtaLabel && safeCtaUrl
                 ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin: 0 0 22px 0;">
                     <tr>
                       <td style="background-color: #1c1917;">
-                        <a href="${ctaUrl}" style="display: inline-block; padding: 13px 26px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #ffffff; text-decoration: none;">${ctaLabel} &rarr;</a>
+                        <a href="${safeCtaUrl}" style="display: inline-block; padding: 13px 26px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #ffffff; text-decoration: none;">${safeCtaLabel} &rarr;</a>
                       </td>
                       ${
-                        secondaryCtaLabel && secondaryCtaUrl
+                        safeSecondaryLabel && safeSecondaryUrl
                           ? `<td style="width: 10px;"></td>
                              <td style="background-color: #b45309;">
-                               <a href="${secondaryCtaUrl}" style="display: inline-block; padding: 13px 22px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #ffffff; text-decoration: none;">${secondaryCtaLabel}</a>
+                               <a href="${safeSecondaryUrl}" style="display: inline-block; padding: 13px 22px; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #ffffff; text-decoration: none;">${safeSecondaryLabel}</a>
                              </td>`
                           : ''
                       }
@@ -130,8 +178,8 @@ export function renderAuthEmail({
                 : ''
             }
             ${
-              footerNote
-                ? `<p style="color: #78716c; font-size: 12px; line-height: 1.6; margin: 0; padding-top: 16px; border-top: 1px solid #e7e5e4;">${footerNote}</p>`
+              safeFooter
+                ? `<p style="color: #78716c; font-size: 12px; line-height: 1.6; margin: 0; padding-top: 16px; border-top: 1px solid #e7e5e4;">${safeFooter}</p>`
                 : ''
             }
           </td>

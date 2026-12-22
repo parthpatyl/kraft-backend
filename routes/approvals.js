@@ -195,6 +195,84 @@ router.post('/:id/approve', requirePermission('review:approvals'), async (req, r
       } catch (err) {
         errorMsg = err.message;
       }
+    } else if (approval.action === 'create:booking') {
+      const snap = approval.payload?.after || {};
+      const dbClient = await getClient();
+      let began = false;
+      try {
+        await dbClient.query('BEGIN');
+        began = true;
+
+        const guestCount = snap.guests || 1;
+        if (snap.packageId) {
+          const slotRes = await dbClient.query(
+            'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+            [guestCount, snap.packageId]
+          );
+          if (slotRes.rows.length === 0) {
+            await dbClient.query('ROLLBACK');
+            began = false;
+            errorMsg = `Not enough booking slots remaining for ${snap.packageName}`;
+          }
+        }
+
+        if (!errorMsg && snap.departureId) {
+          const depSlotRes = await dbClient.query(
+            'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING id',
+            [guestCount, snap.departureId]
+          );
+          if (depSlotRes.rows.length === 0) {
+            await dbClient.query('ROLLBACK');
+            began = false;
+            errorMsg = 'Not enough departure slots remaining';
+          }
+        }
+
+        if (!errorMsg) {
+          await dbClient.query(
+            `INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+            [
+              snap.id || approval.entity_id, snap.client, snap.clientId || null,
+              snap.packageName, snap.packageId || null, snap.departureId || null,
+              snap.amount || 0, snap.taxAmount || 0, snap.netAmount || 0,
+              snap.date || null, snap.status || 'Pending', snap.agent || 'Unassigned',
+              guestCount, JSON.stringify(snap.groupMembers || []), snap.notes || '',
+              snap.startDate || null, snap.endDate || null,
+              JSON.stringify(snap.progress || { quoteSent: true, depositPaid: false, flightsConfirmed: false, finalPayment: false }),
+              JSON.stringify(snap.specialDirectives || []),
+              snap.cancellationReason || null,
+              snap.leadSource || null,
+              snap.referralName || null,
+              snap.adults ?? guestCount,
+              snap.children ?? 0,
+            ]
+          );
+
+          if (snap.clientId) {
+            const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
+            const logsRes = await dbClient.query('SELECT logs FROM clients WHERE id = $1', [snap.clientId]);
+            const currentLogs = logsRes.rows[0]?.logs || [];
+            const updatedLogs = [
+              { time: timestamp, text: `Admin: Approved creation of booking ${snap.id || approval.entity_id} for package "${snap.packageName}"` },
+              ...currentLogs
+            ];
+            await dbClient.query(
+              'UPDATE clients SET logs = $1, last_contact = $2 WHERE id = $3',
+              [JSON.stringify(updatedLogs), timestamp.split(' ')[0], snap.clientId]
+            );
+          }
+
+          await dbClient.query('COMMIT');
+          began = false;
+          success = true;
+        }
+      } catch (err) {
+        if (began) await dbClient.query('ROLLBACK');
+        errorMsg = err.message;
+      } finally {
+        dbClient.release();
+      }
     } else {
       errorMsg = `Unknown action: ${approval.action}`;
     }

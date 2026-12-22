@@ -18,6 +18,6 @@ router.post('/submit', publicFormLimiter, validateEnquiry, submitEnquiry);
 router.get('/', requireAuth, listEnquiries);
 router.put('/:id/status', requireAuth, updateEnquiryStatus);
 router.post('/:id/convert-to-booking', requireAuth, convertToBooking);
-router.get('/:id', getEnquiryById);
+router.get('/:id', publicFormLimiter, getEnquiryById);
 
 export default router;

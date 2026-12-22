@@ -148,6 +148,12 @@ export async function submitEnquiry(req, res) {
 export async function getEnquiryById(req, res) {
   try {
     const { id } = req.params;
+    if (!id || !/^(ENQ|BK)-[A-Za-z0-9_-]{3,80}$/.test(id)) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Invalid enquiry reference ID',
+      });
+    }
     const user = tryDecodeUser(req);
     const isAuthenticated = !!user;
 
@@ -169,8 +175,8 @@ export async function getEnquiryById(req, res) {
           notes: isAuthenticated ? row.notes : '[Content hidden for security]',
           preferences: isAuthenticated ? row.preferences : null,
           status: row.status || 'logged',
-          leadSource: row.lead_source || null,
-          referralName: row.referral_name || null,
+          leadSource: isAuthenticated ? (row.lead_source || null) : null,
+          referralName: isAuthenticated ? (row.referral_name || null) : null,
           submittedAt: row.submitted_at,
         },
       });
@@ -207,8 +213,8 @@ export async function getEnquiryById(req, res) {
             notes: isAuthenticated ? (b.notes || '') : '[Content hidden for security]',
             preferences: null,
             status: enquiryStatus,
-            leadSource: b.lead_source || null,
-            referralName: b.referral_name || null,
+            leadSource: isAuthenticated ? (b.lead_source || null) : null,
+            referralName: isAuthenticated ? (b.referral_name || null) : null,
             submittedAt: b.created_at || b.start_date,
           },
         });

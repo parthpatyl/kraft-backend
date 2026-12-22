@@ -122,8 +122,8 @@ const isOriginAllowed = (origin) => {
   if (staticAllowedOrigins.includes(cleanOrigin)) return true;
   // Allow all kraftyourtrip.com subdomains and root domain (HTTP or HTTPS)
   if (/^https?:\/\/(?:[a-z0-9-]+\.)*kraftyourtrip\.com$/i.test(cleanOrigin)) return true;
-  // Allow all Vercel deployment and preview subdomains (e.g. travel-agency-dash-*.vercel.app)
-  if (/^https:\/\/[a-z0-9-]+(\.vercel\.app)$/i.test(cleanOrigin)) return true;
+  // Allow only our known Vercel deployment and preview subdomains
+  if (/^https:\/\/(travel-agency-dash|travel-customer-panel)(-[a-z0-9-]+)?\.vercel\.app$/i.test(cleanOrigin)) return true;
   // Allow localhost / 127.0.0.1 on any port in development
   if (/^https?:\/\/(localhost|127\.0\.0\.1)(:[0-9]+)?$/.test(cleanOrigin)) return true;
   return false;

@@ -26,13 +26,23 @@ router.get('/', async (req, res, next) => {
 router.post('/', async (req, res, next) => {
   try {
     const { message, type, link } = req.body;
-    if (!message) {
+    if (!message || typeof message !== 'string') {
       return res.status(400).json({ error: 'Message is required' });
     }
-    const linkType = link ? (link.includes(':') ? link.split(':')[0] : null) : null;
+    let cleanLink = null;
+    let linkType = null;
+    if (link !== undefined && link !== null && String(link).trim() !== '') {
+      const trimmedLink = String(link).trim();
+      if (!/^(booking|client|package|approval|enquiry|tab):[a-zA-Z0-9_?=&-]+$/.test(trimmedLink)) {
+        return res.status(400).json({ error: 'Invalid notification link format' });
+      }
+      cleanLink = trimmedLink;
+      linkType = trimmedLink.split(':')[0];
+    }
+    const userId = Number.isInteger(Number(req.user?.id)) ? parseInt(req.user.id, 10) : null;
     const result = await query(
-      'INSERT INTO notifications (message, type, link_url, link_type) VALUES ($1, $2, $3, $4) RETURNING *',
-      [message, type || 'system', link || null, linkType]
+      'INSERT INTO notifications (message, type, user_id, link_url, link_type) VALUES ($1, $2, $3, $4, $5) RETURNING *',
+      [message.slice(0, 1000), type || 'system', userId, cleanLink, linkType]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {

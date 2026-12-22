@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { query } from '../db/index.js';
+import { requirePermission } from '../middleware/requireRole.js';
 
 const router = Router();
 
@@ -34,7 +35,7 @@ router.get('/', async (req, res, next) => {
 });
 
 // POST create new category
-router.post('/', async (req, res, next) => {
+router.post('/', requirePermission('create:packages', 'write:settings'), async (req, res, next) => {
   const {
     id,
     name,
@@ -83,7 +84,7 @@ router.post('/', async (req, res, next) => {
 });
 
 // PUT update category
-router.put('/:id', async (req, res, next) => {
+router.put('/:id', requirePermission('write:packages', 'write:settings'), async (req, res, next) => {
   const { id } = req.params;
   const {
     name,
@@ -142,7 +143,7 @@ router.put('/:id', async (req, res, next) => {
 });
 
 // DELETE category
-router.delete('/:id', async (req, res, next) => {
+router.delete('/:id', requirePermission('delete:packages', 'write:settings'), async (req, res, next) => {
   const { id } = req.params;
   try {
     const result = await query(
