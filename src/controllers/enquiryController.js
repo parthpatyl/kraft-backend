@@ -375,6 +375,10 @@ export async function convertToBooking(req, res) {
 
     const enqAdults = enq.adults != null ? Number(enq.adults) : (parseInt(enq.guests, 10) || 1);
     const enqChildren = enq.children != null ? Number(enq.children) : 0;
+    const hasEnqChildAges = Array.isArray(enq.preferences?.childAges);
+    const enqChildAges = (enqChildren > 0 && hasEnqChildAges)
+      ? enq.preferences.childAges.slice(0, enqChildren)
+      : [];
     const guests = (enq.adults != null || enq.children != null) ? (enqAdults + enqChildren) : (parseInt(enq.guests, 10) || 1);
     const enqDestination = enq.destination || null;
     const enqTravelDate = enq.travel_date ? new Date(enq.travel_date).toISOString().split('T')[0] : null;
@@ -387,9 +391,10 @@ export async function convertToBooking(req, res) {
     }
     if (!client) {
       const newClientId = `CLI-${Date.now().toString(36).toUpperCase()}`;
+      const newClientPrefs = hasEnqChildAges ? { childAges: enqChildAges } : {};
       const cInsert = await query(`
         INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs, travel_destination, travel_date, adults, children)
-        VALUES ($1, $2, $3, $4, 'Active', 'Silver', 0, 1, '/assets/default-avatar.webp', '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 0, $5, $6, $7, $8, $9, $10, $11)
+        VALUES ($1, $2, $3, $4, 'Active', 'Silver', 0, 1, '/assets/default-avatar.webp', $12, '{}'::jsonb, '{}'::jsonb, '{}'::jsonb, 0, $5, $6, $7, $8, $9, $10, $11)
         RETURNING *
       `, [
         newClientId,
@@ -402,9 +407,35 @@ export async function convertToBooking(req, res) {
         enqDestination,
         enqTravelDate,
         enqAdults,
-        enqChildren
+        enqChildren,
+        JSON.stringify(newClientPrefs)
       ]);
       client = cInsert.rows[0];
+    } else if (hasEnqChildAges) {
+      const existingPrefs = (client.preferences && typeof client.preferences === 'object' && !Array.isArray(client.preferences))
+        ? client.preferences
+        : {};
+      const updatedPrefs = { ...existingPrefs, childAges: enqChildAges };
+      await query(
+        `UPDATE clients
+         SET historical_bookings_count = COALESCE(historical_bookings_count, 0) + 1,
+             last_contact = $1,
+             travel_destination = COALESCE($2, travel_destination),
+             travel_date = COALESCE($3, travel_date),
+             adults = $4,
+             children = $5,
+             preferences = $7
+         WHERE id = $6`,
+        [
+          new Date().toISOString().split('T')[0],
+          enqDestination,
+          enqTravelDate,
+          enqAdults,
+          enqChildren,
+          client.id,
+          JSON.stringify(updatedPrefs)
+        ]
+      );
     } else {
       await query(
         `UPDATE clients
@@ -429,8 +460,8 @@ export async function convertToBooking(req, res) {
     // 4. Generate new booking record
     const newBookingId = `BK-${Date.now().toString(36).toUpperCase()}`;
     const bookingRes = await query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children, child_ages)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
       RETURNING *
     `, [
       newBookingId, client.name, client.id,
@@ -444,7 +475,8 @@ export async function convertToBooking(req, res) {
       enq.lead_source || null,
       enq.referral_name || null,
       enqAdults,
-      enqChildren
+      enqChildren,
+      JSON.stringify(enqChildAges)
     ]);
 
     // 5. Update enquiry status to 'converted'

@@ -229,9 +229,13 @@ router.post('/:id/approve', requirePermission('review:approvals'), async (req, r
         }
 
         if (!errorMsg) {
+          const snapChildren = snap.children ?? 0;
+          const snapChildAges = (snapChildren > 0 && Array.isArray(snap.childAges))
+            ? snap.childAges.slice(0, snapChildren)
+            : [];
           await dbClient.query(
-            `INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)`,
+            `INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children, child_ages)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)`,
             [
               snap.id || approval.entity_id, snap.client, snap.clientId || null,
               snap.packageName, snap.packageId || null, snap.departureId || null,
@@ -245,7 +249,8 @@ router.post('/:id/approve', requirePermission('review:approvals'), async (req, r
               snap.leadSource || null,
               snap.referralName || null,
               snap.adults ?? guestCount,
-              snap.children ?? 0,
+              snapChildren,
+              JSON.stringify(snapChildAges),
             ]
           );
 

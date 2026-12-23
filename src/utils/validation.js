@@ -175,3 +175,31 @@ export function validateGuests(value) {
 export function validateInteger(value, options = {}) {
   return validateNumber(value, { ...options, integerOnly: true });
 }
+
+export function validateChildAges(childAges) {
+  if (childAges === undefined || childAges === null) {
+    return { isValid: true, provided: false, value: [] };
+  }
+  if (!Array.isArray(childAges) || childAges.length > 50) {
+    return { isValid: false, error: 'childAges must be an array of up to 50 integers between 0 and 17' };
+  }
+  const normalized = [];
+  for (const age of childAges) {
+    if (typeof age === 'boolean') {
+      return { isValid: false, error: 'Each child age must be an integer between 0 and 17' };
+    }
+    const ageCheck = validateInteger(age, { min: 0, max: 17, fieldName: 'Child age' });
+    if (!ageCheck.isValid) {
+      return { isValid: false, error: ageCheck.error };
+    }
+    normalized.push(ageCheck.value);
+  }
+  return { isValid: true, provided: true, value: normalized };
+}
+
+export function resolveChildAgesForCount(ages, childrenCount) {
+  const count = Math.max(0, Number(childrenCount) || 0);
+  if (count === 0) return [];
+  if (!Array.isArray(ages)) return [];
+  return ages.slice(0, count);
+}

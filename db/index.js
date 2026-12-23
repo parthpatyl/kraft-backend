@@ -249,6 +249,7 @@ export const migrationsReady = (async () => {
         guests INTEGER DEFAULT 1,
         adults INTEGER NOT NULL DEFAULT 1,
         children INTEGER NOT NULL DEFAULT 0,
+        child_ages JSONB DEFAULT '[]'::jsonb,
         group_members JSONB DEFAULT '[]'::jsonb,
         notes TEXT,
         start_date DATE,
@@ -570,6 +571,9 @@ export const migrationsReady = (async () => {
         ADD COLUMN IF NOT EXISTS adults INTEGER NOT NULL DEFAULT 1,
         ADD COLUMN IF NOT EXISTS children INTEGER NOT NULL DEFAULT 0
     `)
+  );
+  await migrate('bookings: child_ages', () =>
+    pool.query(`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS child_ages JSONB DEFAULT '[]'::jsonb`)
   );
 
   await migrate('enquiries: adults, children', () =>

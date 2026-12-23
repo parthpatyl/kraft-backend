@@ -361,6 +361,7 @@ describe('Corporate Currency, Enquiry Validation & ChildAges Enhancements', () =
                 guests: params[14],
                 adults: params[22],
                 children: params[23],
+                child_ages: JSON.parse(params[24]),
                 status: 'Pending',
               }],
             });
@@ -395,6 +396,346 @@ describe('Corporate Currency, Enquiry Validation & ChildAges Enhancements', () =
       expect(JSON.parse(enquiriesInsertParams[8])).toEqual({ childAges: [3, 12] });
       expect(enquiriesInsertParams[9]).toBe('Instagram');
       expect(enquiriesInsertParams[10]).toBe('Ananya');
+      expect(res.body.booking.childAges).toEqual([3, 12]);
+    });
+
+    it('persists childAges to bookings.child_ages, clients.preferences.childAges, and enquiries.preferences.childAges on POST /api/bookings/inquiry', async () => {
+      let clientInsertPrefs = null;
+      let bookingInsertParams = null;
+
+      query.mockImplementation((text) => {
+        if (typeof text === 'string' && text.includes("FROM settings WHERE key = 'agency_settings'")) {
+          return Promise.resolve({ rows: [{ value: {} }] });
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const mockDbClient = {
+        query: vi.fn().mockImplementation((text, params) => {
+          if (text.includes('BEGIN') || text.includes('COMMIT')) return Promise.resolve();
+          if (text.includes('SELECT * FROM clients')) return Promise.resolve({ rows: [] });
+          if (text.includes('INSERT INTO clients')) {
+            clientInsertPrefs = JSON.parse(params[9]);
+            return Promise.resolve({ rows: [{ id: 'CLI-NEW-CHILD', name: 'Meera Nair' }] });
+          }
+          if (text.includes('INSERT INTO bookings')) {
+            bookingInsertParams = params;
+            return Promise.resolve({
+              rows: [{
+                id: params[0],
+                client_name: params[1],
+                client_id: params[2],
+                package_name: params[3],
+                guests: params[14],
+                adults: params[22],
+                children: params[23],
+                child_ages: JSON.parse(params[24]),
+                status: 'Pending',
+              }],
+            });
+          }
+          if (text.includes('SELECT logs FROM clients')) return Promise.resolve({ rows: [{ logs: [] }] });
+          return Promise.resolve({ rows: [] });
+        }),
+        release: vi.fn(),
+      };
+      getClient.mockResolvedValueOnce(mockDbClient);
+
+      const res = await request(app)
+        .post('/api/bookings/inquiry')
+        .send({
+          name: 'Meera Nair',
+          email: 'meera.child@example.com',
+          phone: '+919876543210',
+          packageId: 'custom-kerala',
+          startDate: '2027-09-01',
+          endDate: '2027-09-06',
+          adults: 2,
+          children: 2,
+          childAges: [5, 11, 14], // trimmed to 2 children
+        });
+
+      expect(res.status).toBe(201);
+      expect(clientInsertPrefs.childAges).toEqual([5, 11]);
+      expect(JSON.parse(bookingInsertParams[24])).toEqual([5, 11]);
+      expect(res.body.booking.childAges).toEqual([5, 11]);
+    });
+  });
+
+  describe('5. Bookings & Clients childAges CRUD + convertToBooking propagation', () => {
+    it('POST & PUT /api/bookings validate, trim, and clear childAges', async () => {
+      const badPost = await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          client: 'Jane Doe',
+          package: 'Swiss Alps',
+          adults: 2,
+          children: 1,
+          childAges: [20],
+        });
+      expect(badPost.status).toBe(400);
+      expect(badPost.body.field).toBe('childAges');
+
+      query.mockImplementation((text) => {
+        if (typeof text === 'string' && text.includes('SELECT id FROM clients')) {
+          return Promise.resolve({ rows: [{ id: 'CLI-1' }] });
+        }
+        if (typeof text === 'string' && text.includes('SELECT id, name, base_price')) {
+          return Promise.resolve({ rows: [{ id: 'PKG-1', name: 'Swiss Alps', base_price: 50000, currency: 'INR' }] });
+        }
+        if (typeof text === 'string' && text.includes("FROM settings WHERE key = 'agency_settings'")) {
+          return Promise.resolve({ rows: [{ value: {} }] });
+        }
+        if (typeof text === 'string' && text.includes('SELECT * FROM bookings WHERE id = $1')) {
+          return Promise.resolve({
+            rows: [{
+              id: 'BK-CHILD-1',
+              client_name: 'Jane Doe',
+              client_id: 'CLI-1',
+              package_name: 'Swiss Alps',
+              package_id: 'PKG-1',
+              amount: 150000,
+              tax_amount: 7500,
+              net_amount: 157500,
+              guests: 3,
+              adults: 2,
+              children: 1,
+              child_ages: [7],
+              status: 'Pending',
+            }],
+          });
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      let postChildAgesParam = null;
+      let putChildAgesParam = null;
+      const mockDbClient = {
+        query: vi.fn().mockImplementation((text, params) => {
+          if (text.includes('BEGIN') || text.includes('COMMIT')) return Promise.resolve();
+          if (text.includes('UPDATE packages SET slots_booked')) return Promise.resolve({ rows: [{ slots_booked: 3 }] });
+          if (text.includes('INSERT INTO bookings')) {
+            postChildAgesParam = JSON.parse(params[24]);
+            return Promise.resolve({
+              rows: [{
+                id: params[0],
+                client_name: params[1],
+                client_id: params[2],
+                package_name: params[3],
+                package_id: params[4],
+                amount: params[6],
+                guests: params[12],
+                adults: params[22],
+                children: params[23],
+                child_ages: postChildAgesParam,
+                status: 'Pending',
+              }],
+            });
+          }
+          if (text.includes('UPDATE bookings SET')) {
+            putChildAgesParam = JSON.parse(params[25]);
+            return Promise.resolve({
+              rows: [{
+                id: 'BK-CHILD-1',
+                client_name: 'Jane Doe',
+                client_id: 'CLI-1',
+                package_name: 'Swiss Alps',
+                package_id: 'PKG-1',
+                guests: params[12],
+                adults: params[23],
+                children: params[24],
+                child_ages: putChildAgesParam,
+                status: 'Pending',
+              }],
+            });
+          }
+          if (text.includes('SELECT logs FROM clients')) return Promise.resolve({ rows: [{ logs: [] }] });
+          if (text.includes('SELECT status FROM clients')) return Promise.resolve({ rows: [{ status: 'Active' }] });
+          return Promise.resolve({ rows: [] });
+        }),
+        release: vi.fn(),
+      };
+      getClient.mockResolvedValue(mockDbClient);
+
+      const postRes = await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          client: 'Jane Doe',
+          package: 'Swiss Alps',
+          date: '2027-10-01',
+          adults: 2,
+          children: 1,
+          childAges: [7, 9],
+        });
+
+      expect(postRes.status).toBe(201);
+      expect(postChildAgesParam).toEqual([7]);
+      expect(postRes.body.childAges).toEqual([7]);
+
+      const putRes = await request(app)
+        .put('/api/bookings/BK-CHILD-1')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          adults: 2,
+          children: 0,
+          childAges: [7],
+        });
+
+      expect(putRes.status).toBe(200);
+      expect(putChildAgesParam).toEqual([]);
+      expect(putRes.body.childAges).toEqual([]);
+    });
+
+    it('POST & PUT /api/clients merge childAges into preferences and clear when children=0', async () => {
+      query.mockImplementation((text, params) => {
+        if (typeof text === 'string' && text.includes('INSERT INTO clients')) {
+          return Promise.resolve({
+            rows: [{
+              id: params[0],
+              name: params[1],
+              email: params[2],
+              phone: params[3],
+              status: params[4],
+              tier: params[5],
+              historical_ltv: params[6],
+              historical_bookings_count: params[7],
+              preferences: JSON.parse(params[9]),
+              adults: params[19],
+              children: params[20],
+              logs: [],
+            }],
+          });
+        }
+        if (typeof text === 'string' && text.includes('SELECT * FROM clients WHERE id = $1')) {
+          return Promise.resolve({
+            rows: [{
+              id: 'CLI-C1',
+              name: 'Kiran Rao',
+              email: 'kiran@example.com',
+              phone: '+919876543210',
+              status: 'Active',
+              tier: 'Silver',
+              historical_ltv: 0,
+              historical_bookings_count: 0,
+              preferences: { airline: 'Standard Carrier', childAges: [4, 9] },
+              adults: 2,
+              children: 2,
+              logs: [],
+            }],
+          });
+        }
+        if (typeof text === 'string' && text.includes('UPDATE clients SET')) {
+          return Promise.resolve({
+            rows: [{
+              id: 'CLI-C1',
+              name: params[0],
+              email: params[1],
+              phone: params[2],
+              preferences: JSON.parse(params[8]),
+              adults: params[18],
+              children: params[19],
+              logs: [],
+            }],
+          });
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const postRes = await request(app)
+        .post('/api/clients')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          name: 'Kiran Rao',
+          email: 'kiran@example.com',
+          phone: '+919876543210',
+          adults: 2,
+          children: 2,
+          childAges: [4, 9],
+        });
+
+      expect(postRes.status).toBe(201);
+      expect(postRes.body.childAges).toEqual([4, 9]);
+      expect(postRes.body.preferences.childAges).toEqual([4, 9]);
+
+      const putClearRes = await request(app)
+        .put('/api/clients/CLI-C1')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          adults: 2,
+          children: 0,
+        });
+
+      expect(putClearRes.status).toBe(200);
+      expect(putClearRes.body.childAges).toEqual([]);
+      expect(putClearRes.body.preferences.childAges).toEqual([]);
+    });
+
+    it('POST /api/enquiries/:id/convert-to-booking carries preferences.childAges into clients.preferences and bookings.child_ages', async () => {
+      let updatedClientPrefs = null;
+      let insertedBookingChildAges = null;
+
+      query.mockImplementation((text, params) => {
+        if (typeof text === 'string' && text.includes('SELECT * FROM enquiries WHERE id = $1')) {
+          return Promise.resolve({
+            rows: [{
+              id: 'ENQ-CAGE-1',
+              name: 'Sonia Verma',
+              email: 'sonia@example.com',
+              phone: '+919876543210',
+              destination: 'Singapore Family',
+              travel_date: '2027-11-10',
+              guests: 4,
+              adults: 2,
+              children: 2,
+              preferences: { accommodations: '5-Star Luxury', childAges: [2, 8] },
+              notes: 'Theme park passes',
+              lead_source: 'Website',
+              referral_name: null,
+            }],
+          });
+        }
+        if (typeof text === 'string' && text.includes('FROM clients WHERE LOWER(email)')) {
+          return Promise.resolve({
+            rows: [{
+              id: 'CLI-SONIA',
+              name: 'Sonia Verma',
+              email: 'sonia@example.com',
+              preferences: { seat: 'Window' },
+            }],
+          });
+        }
+        if (typeof text === 'string' && text.includes('UPDATE clients')) {
+          updatedClientPrefs = JSON.parse(params[6]);
+          return Promise.resolve({ rowCount: 1 });
+        }
+        if (typeof text === 'string' && text.includes('INSERT INTO bookings')) {
+          insertedBookingChildAges = JSON.parse(params[24]);
+          return Promise.resolve({
+            rows: [{
+              id: params[0],
+              client_name: params[1],
+              client_id: params[2],
+              package_name: params[3],
+              guests: params[14],
+              adults: params[22],
+              children: params[23],
+              child_ages: insertedBookingChildAges,
+            }],
+          });
+        }
+        return Promise.resolve({ rows: [] });
+      });
+
+      const res = await request(app)
+        .post('/api/enquiries/ENQ-CAGE-1/convert-to-booking')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ status: 'Confirmed' });
+
+      expect(res.status).toBe(200);
+      expect(updatedClientPrefs).toEqual({ seat: 'Window', childAges: [2, 8] });
+      expect(insertedBookingChildAges).toEqual([2, 8]);
     });
   });
 });

@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
 import { roleHas } from '../middleware/permissions.js';
-import { validateEmail, validatePhone, validateName, validatePrice, validateInteger } from '../src/utils/validation.js';
+import { validateEmail, validatePhone, validateName, validatePrice, validateInteger, validateChildAges, resolveChildAgesForCount } from '../src/utils/validation.js';
 
 const router = Router();
 
@@ -51,6 +51,7 @@ export function mapClientToFrontend(row) {
     travelDate: formatDateYmd(row.travel_date),
     adults: row.adults != null ? Number(row.adults) : 1,
     children: row.children != null ? Number(row.children) : 0,
+    childAges: Array.isArray(row.preferences?.childAges) ? row.preferences.childAges : [],
     logs: row.logs || []
   };
 }
@@ -161,6 +162,19 @@ router.post('/', requirePermission('write:clients.profile'), async (req, res, ne
     if (travelDateCheck.error) {
       return res.status(400).json({ error: travelDateCheck.error, field: 'travelDate' });
     }
+    const rawPostChildAges = req.body.childAges !== undefined ? req.body.childAges : preferences?.childAges;
+    const childAgesCheck = validateChildAges(rawPostChildAges);
+    if (!childAgesCheck.isValid) {
+      return res.status(400).json({ error: childAgesCheck.error, field: 'childAges' });
+    }
+    const resolvedPostChildAges = resolveChildAgesForCount(childAgesCheck.value, resolvedChildren);
+    const basePostPreferences = (preferences && typeof preferences === 'object' && !Array.isArray(preferences))
+      ? preferences
+      : { airline: 'Standard Carrier', seat: 'Window', room: 'Standard King', dietary: 'None' };
+    const mergedPostPreferences = {
+      ...basePostPreferences,
+      childAges: resolvedPostChildAges,
+    };
 
     const id = req.body.id || `C-${crypto.randomUUID()}`;
 
@@ -183,7 +197,7 @@ router.post('/', requirePermission('write:clients.profile'), async (req, res, ne
       historicalLtv || 0,
       historicalBookingsCount || 0,
       avatar || '/assets/default-avatar.webp',
-      JSON.stringify(preferences || { airline: 'Standard Carrier', seat: 'Window', room: 'Standard King', dietary: 'None' }),
+      JSON.stringify(mergedPostPreferences),
       JSON.stringify(passport || { number: 'Pending', expires: 'Pending', status: 'Valid' }),
       JSON.stringify(visa || { country: 'Pending', expires: 'Pending', class: 'Tourist' }),
       JSON.stringify(emergencyContact || { name: 'Not Listed', phone: 'Not Listed', relation: 'Not Listed' }),
@@ -307,6 +321,11 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
     if (travelDateCheck.error) {
       return res.status(400).json({ error: travelDateCheck.error, field: 'travelDate' });
     }
+    const rawPutChildAges = req.body.childAges !== undefined ? req.body.childAges : preferences?.childAges;
+    const putChildAgesCheck = validateChildAges(rawPutChildAges);
+    if (!putChildAgesCheck.isValid) {
+      return res.status(400).json({ error: putChildAgesCheck.error, field: 'childAges' });
+    }
 
     const currentClientRes = await query('SELECT * FROM clients WHERE id = $1', [id]);
     if (currentClientRes.rows.length === 0) {
@@ -320,6 +339,22 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
     if ((hasAdults || hasChildren) && resolvedAdults + resolvedChildren < 1) {
       return res.status(400).json({ error: 'At least 1 guest (adults + children) is required', field: 'adults' });
     }
+
+    const resolvedPutChildAges = req.body.childAges === null
+      ? []
+      : resolveChildAgesForCount(
+          putChildAgesCheck.provided
+            ? putChildAgesCheck.value
+            : (Array.isArray(current.preferences?.childAges) ? current.preferences.childAges : []),
+          resolvedChildren
+        );
+    const basePutPreferences = preferences !== undefined
+      ? (preferences && typeof preferences === 'object' && !Array.isArray(preferences) ? preferences : {})
+      : (current.preferences && typeof current.preferences === 'object' && !Array.isArray(current.preferences) ? current.preferences : {});
+    const mergedPutPreferences = {
+      ...basePutPreferences,
+      childAges: resolvedPutChildAges,
+    };
 
     const queryText = `
       UPDATE clients SET
@@ -356,7 +391,7 @@ router.put('/:id', requirePermission('write:clients.profile'), async (req, res, 
       historicalLtv !== undefined ? historicalLtv : current.historical_ltv,
       historicalBookingsCount !== undefined ? historicalBookingsCount : current.historical_bookings_count,
       avatar !== undefined ? avatar : current.avatar,
-      preferences !== undefined ? JSON.stringify(preferences) : current.preferences,
+      JSON.stringify(mergedPutPreferences),
       passport !== undefined ? JSON.stringify(passport) : current.passport,
       visa !== undefined ? JSON.stringify(visa) : current.visa,
       emergencyContact !== undefined ? JSON.stringify(emergencyContact) : current.emergency_contact,

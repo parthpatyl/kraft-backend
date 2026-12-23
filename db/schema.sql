@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     guests INTEGER DEFAULT 1,
     adults INTEGER NOT NULL DEFAULT 1,
     children INTEGER NOT NULL DEFAULT 0,
+    child_ages JSONB DEFAULT '[]'::jsonb,
     group_members JSONB DEFAULT '[]'::jsonb,
     notes TEXT,
     start_date DATE,

@@ -11,7 +11,7 @@ import { renderAuthEmail, escapeHtml } from '../src/utils/authEmails.js';
 import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
-import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger } from '../src/utils/validation.js';
+import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger, validateChildAges, resolveChildAgesForCount } from '../src/utils/validation.js';
 
 const router = Router();
 
@@ -67,6 +67,7 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
     guests: row.guests || 1,
     adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
     children: row.children != null ? Number(row.children) : 0,
+    childAges: Array.isArray(row.child_ages) ? row.child_ages : [],
     groupMembers: row.group_members || [],
     notes: row.notes || '',
     startDate: row.start_date,
@@ -130,6 +131,7 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     guests,
     adults,
     children,
+    childAges,
     groupMembers,
     notes,
     startDate,
@@ -176,6 +178,11 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     }
   }
 
+  const childAgesCheck = validateChildAges(childAges);
+  if (!childAgesCheck.isValid) {
+    return res.status(400).json({ error: childAgesCheck.error, field: 'childAges' });
+  }
+
   if (!hasAdults && !hasChildren && guests !== undefined && guests !== null && guests !== '') {
     const guestsCheck = validateGuests(guests);
     if (!guestsCheck.isValid) {
@@ -198,6 +205,8 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     resolvedAdults = guestCount;
     resolvedChildren = 0;
   }
+
+  const resolvedChildAges = resolveChildAgesForCount(childAgesCheck.value, resolvedChildren);
 
   let clientId = null;
   let packageId = null;
@@ -262,6 +271,7 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
         guests: guestCount,
         adults: resolvedAdults,
         children: resolvedChildren,
+        childAges: resolvedChildAges,
         groupMembers: members,
         notes: notes || '',
         startDate: startDate || null,
@@ -320,8 +330,8 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     }
 
     const insResult = await dbClient.query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children, child_ages)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
       RETURNING *
     `, [
       id, client, clientId, packageName, packageId, departureId,
@@ -335,7 +345,8 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
       leadSource,
       referralName,
       resolvedAdults,
-      resolvedChildren
+      resolvedChildren,
+      JSON.stringify(resolvedChildAges)
     ]);
 
     // Log to client logs
@@ -386,6 +397,7 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
     guests,
     adults,
     children,
+    childAges,
     groupMembers,
     notes,
     startDate,
@@ -415,6 +427,11 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
     if (!childrenCheck.isValid) {
       return res.status(400).json({ error: childrenCheck.error, field: 'children' });
     }
+  }
+
+  const putChildAgesCheck = validateChildAges(childAges);
+  if (!putChildAgesCheck.isValid) {
+    return res.status(400).json({ error: putChildAgesCheck.error, field: 'childAges' });
   }
 
   let current;
@@ -661,6 +678,14 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
 
     const resolvedGroupMembers = groupMembers !== undefined ? groupMembers : (current.group_members || []);
     const resolvedSpecialDirectives = specialDirectives !== undefined ? specialDirectives : (current.special_directives || []);
+    const resolvedPutChildAges = childAges === null
+      ? []
+      : resolveChildAgesForCount(
+          putChildAgesCheck.provided
+            ? putChildAgesCheck.value
+            : (Array.isArray(current.child_ages) ? current.child_ages : []),
+          resolvedChildren
+        );
 
     const updResult = await dbClient.query(`
       UPDATE bookings SET
@@ -677,8 +702,9 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
         lead_source = $22,
         referral_name = $23,
         adults = $24,
-        children = $25
-      WHERE id = $26
+        children = $25,
+        child_ages = $26
+      WHERE id = $27
       RETURNING *
     `, [
       updatedClientName, updatedClientId,
@@ -700,6 +726,7 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
       referralName,
       resolvedAdults,
       resolvedChildren,
+      JSON.stringify(resolvedPutChildAges),
       id
     ]);
 
@@ -984,23 +1011,11 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     }
   }
 
-  let normalizedChildAges = null;
-  if (childAges !== undefined && childAges !== null) {
-    if (!Array.isArray(childAges) || childAges.length > 50) {
-      return res.status(400).json({ error: 'childAges must be an array of up to 50 integers between 0 and 17', field: 'childAges' });
-    }
-    normalizedChildAges = [];
-    for (const age of childAges) {
-      if (typeof age === 'boolean') {
-        return res.status(400).json({ error: 'Each child age must be an integer between 0 and 17', field: 'childAges' });
-      }
-      const ageCheck = validateInteger(age, { min: 0, max: 17, fieldName: 'Child age' });
-      if (!ageCheck.isValid) {
-        return res.status(400).json({ error: ageCheck.error, field: 'childAges' });
-      }
-      normalizedChildAges.push(ageCheck.value);
-    }
+  const inqChildAgesCheck = validateChildAges(childAges);
+  if (!inqChildAgesCheck.isValid) {
+    return res.status(400).json({ error: inqChildAgesCheck.error, field: 'childAges' });
   }
+  const resolvedInqChildAges = resolveChildAgesForCount(inqChildAgesCheck.value, resolvedChildren);
 
   if (!packageId) {
     return res.status(400).json({ error: 'Package ID is required' });
@@ -1167,6 +1182,13 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     const clientSearch = await dbClient.query('SELECT * FROM clients WHERE email = $1', [email]);
     if (clientSearch.rows.length > 0) {
       client = clientSearch.rows[0];
+      const existingClientPrefs = (client.preferences && typeof client.preferences === 'object' && !Array.isArray(client.preferences))
+        ? client.preferences
+        : { airline: 'Standard Carrier', seat: 'Window', room: 'Standard King', dietary: 'None' };
+      const updatedClientPrefs = {
+        ...existingClientPrefs,
+        childAges: resolvedInqChildAges,
+      };
       await dbClient.query(
         `UPDATE clients
          SET historical_bookings_count = historical_bookings_count + 1,
@@ -1174,14 +1196,22 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
              travel_destination = $2,
              travel_date = $3,
              adults = $4,
-             children = $5
-         WHERE id = $6`,
-        [new Date().toISOString().split('T')[0], travelDestination, travelDate, resolvedAdults, resolvedChildren, client.id]
+             children = $5,
+             preferences = $6
+         WHERE id = $7`,
+        [new Date().toISOString().split('T')[0], travelDestination, travelDate, resolvedAdults, resolvedChildren, JSON.stringify(updatedClientPrefs), client.id]
       );
     } else {
       const newClientId = `C-${crypto.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
       const timestamp = new Date().toISOString().replace('T', ' ').substring(0, 16);
       const initialLogs = [{ time: timestamp, text: 'System: Client profile initialized from online inquiry' }];
+      const newClientPrefs = {
+        airline: 'Standard Carrier',
+        seat: 'Window',
+        room: 'Standard King',
+        dietary: 'None',
+        childAges: resolvedInqChildAges,
+      };
 
       const newClientRes = await dbClient.query(
         `INSERT INTO clients (id, name, email, phone, status, tier, historical_ltv, historical_bookings_count, avatar, preferences, passport, visa, emergency_contact, wallet_balance, notes, last_contact, logs, travel_destination, travel_date, adults, children)
@@ -1191,7 +1221,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
           newClientId, name, email, phone || '',
           'Active', 'Silver', 0, 1,
           '/assets/default-avatar.webp',
-          JSON.stringify({ airline: 'Standard Carrier', seat: 'Window', room: 'Standard King', dietary: 'None' }),
+          JSON.stringify(newClientPrefs),
           JSON.stringify({ number: 'Pending', expires: 'Pending', status: 'Valid' }),
           JSON.stringify({ country: 'Pending', expires: 'Pending', class: 'Tourist' }),
           JSON.stringify({ name: 'Not Listed', phone: 'Not Listed', relation: 'Not Listed' }),
@@ -1238,8 +1268,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     // 4. Create the booking inquiry
     const finalLeadSource = leadSource || (isItineraryDownload ? 'Itinerary Download' : null);
     const bookingRes = await dbClient.query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children, child_ages)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
       RETURNING *
     `, [
       bookingId, client.name, client.id,
@@ -1253,7 +1283,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       finalLeadSource,
       referralName,
       resolvedAdults,
-      resolvedChildren
+      resolvedChildren,
+      JSON.stringify(resolvedInqChildAges)
     ]);
 
     // 5. Append system log to client
@@ -1331,8 +1362,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     });
 
     // 7. Create enquiry status record so BK-* IDs have trackable status & appear in Enquiries list
-    const enquiryPreferences = normalizedChildAges !== null
-      ? JSON.stringify({ childAges: normalizedChildAges })
+    const enquiryPreferences = (inqChildAgesCheck.provided || resolvedInqChildAges.length > 0)
+      ? JSON.stringify({ childAges: resolvedInqChildAges })
       : null;
     try {
       await query(
