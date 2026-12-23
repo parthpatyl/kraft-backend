@@ -5,6 +5,7 @@ import app from '../server.js';
 // Mock SMTP service calls to avoid network calls during health check test
 vi.mock('../src/services/emailService.js', () => ({
   verifyConnection: vi.fn().mockResolvedValue(true),
+  verifyConnectionDetailed: vi.fn().mockResolvedValue({ ok: true }),
   createTransporter: vi.fn().mockResolvedValue({}),
 }));
 

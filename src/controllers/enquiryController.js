@@ -59,12 +59,22 @@ export async function submitEnquiry(req, res) {
     const children = hasChildren ? parseInt(enquiryData.children, 10) : 0;
     const guests = (hasAdults || hasChildren) ? (adults + children) : (parseInt(enquiryData.guests, 10) || 1);
 
+    const rawChildAges = Array.isArray(enquiryData.childAges)
+      ? enquiryData.childAges
+      : (Array.isArray(enquiryData.preferences?.childAges) ? enquiryData.preferences.childAges : null);
+    const childAges = rawChildAges ? rawChildAges.map((age) => Number(age)) : [];
+    const mergedPreferences = rawChildAges
+      ? { ...(enquiryData.preferences || {}), childAges }
+      : (enquiryData.preferences || null);
+
     const enquiry = {
       id,
       ...enquiryData,
       guests,
       adults,
       children,
+      childAges,
+      preferences: mergedPreferences,
       leadSource,
       referralName,
       submittedAt: new Date().toISOString(),
@@ -82,7 +92,7 @@ export async function submitEnquiry(req, res) {
         enquiry.travelDate,
         enquiry.guests,
         enquiry.notes,
-        enquiry.preferences ? JSON.stringify(enquiry.preferences) : null,
+        mergedPreferences ? JSON.stringify(mergedPreferences) : null,
         enquiry.submittedAt,
         enquiry.leadSource,
         enquiry.referralName,
@@ -125,12 +135,23 @@ export async function submitEnquiry(req, res) {
       status: 'success',
       message: 'Enquiry submitted successfully',
       data: {
+        id,
         enquiryId: id,
+        name: enquiry.name,
+        email: enquiry.email,
+        phone: enquiry.phone,
         destination: enquiry.destination,
         travelDate: enquiry.travelDate,
         guests: enquiry.guests,
         adults: enquiry.adults,
         children: enquiry.children,
+        childAges: enquiry.childAges,
+        notes: enquiry.notes ?? '',
+        preferences: mergedPreferences,
+        status: 'logged',
+        leadSource: enquiry.leadSource,
+        referralName: enquiry.referralName,
+        submittedAt: enquiry.submittedAt,
       },
     });
   } catch (err) {
@@ -172,6 +193,7 @@ export async function getEnquiryById(req, res) {
           guests: row.guests,
           adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
           children: row.children != null ? Number(row.children) : 0,
+          childAges: Array.isArray(row.preferences?.childAges) ? row.preferences.childAges : [],
           notes: isAuthenticated ? row.notes : '[Content hidden for security]',
           preferences: isAuthenticated ? row.preferences : null,
           status: row.status || 'logged',
@@ -210,6 +232,7 @@ export async function getEnquiryById(req, res) {
             guests: b.guests,
             adults: b.adults != null ? Number(b.adults) : (b.guests || 1),
             children: b.children != null ? Number(b.children) : 0,
+            childAges: [],
             notes: isAuthenticated ? (b.notes || '') : '[Content hidden for security]',
             preferences: null,
             status: enquiryStatus,
@@ -257,6 +280,7 @@ export async function listEnquiries(req, res) {
       guests: row.guests,
       adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
       children: row.children != null ? Number(row.children) : 0,
+      childAges: Array.isArray(row.preferences?.childAges) ? row.preferences.childAges : [],
       notes: row.notes,
       preferences: row.preferences,
       status: row.status || 'logged',

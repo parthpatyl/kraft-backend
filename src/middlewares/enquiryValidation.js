@@ -44,12 +44,13 @@ const enquirySchema = Joi.object({
       'number.min': 'Children cannot be negative',
       'number.max': 'Maximum 50 children allowed',
     }),
+  childAges: Joi.array().items(Joi.number().integer().min(0).max(17)).max(50).optional(),
   notes: Joi.string().trim().max(2000).allow('', null).default('')
     .messages({
       'string.max': 'Notes must not exceed 2000 characters',
     }),
   preferences: Joi.object({
-    accommodations: Joi.string().valid('budget', 'standard', 'luxury').optional(),
+    accommodations: Joi.string().trim().max(100).allow('', null).optional(),
     dietary: Joi.string().allow('').optional(),
     activities: Joi.array().items(Joi.string()).optional(),
     leadSource: Joi.string().max(100).allow('', null).optional(),
@@ -60,7 +61,16 @@ const enquirySchema = Joi.object({
 }).options({ stripUnknown: true });
 
 export default function validateEnquiry(req, res, next) {
-  const { error, value } = enquirySchema.validate(req.body, { abortEarly: false });
+  const normalizedBody = (req.body && typeof req.body === 'object' && !Array.isArray(req.body))
+    ? {
+        ...req.body,
+        ...(typeof req.body.phone === 'string'
+          ? { phone: req.body.phone.replace(/[\s()-]/g, '') }
+          : {}),
+      }
+    : req.body;
+
+  const { error, value } = enquirySchema.validate(normalizedBody, { abortEarly: false });
 
   if (error) {
     const details = error.details.map((d) => ({

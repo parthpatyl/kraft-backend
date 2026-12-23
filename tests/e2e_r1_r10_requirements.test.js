@@ -298,8 +298,8 @@ describe('Kraft Your Trip — Comprehensive E2E Requirements Test Suite (R1 - R1
           email: 'priya@example.com',
           phone: '+919876543210',
           packageId: 'pkg-1',
-          startDate: '2026-11-10',
-          endDate: '2026-11-13',
+          startDate: '2027-11-10',
+          endDate: '2027-11-13',
           guests: 1,
           specialRequests: 'Window seat preferred'
         };
@@ -396,7 +396,9 @@ describe('Kraft Your Trip — Comprehensive E2E Requirements Test Suite (R1 - R1
       ];
 
       it('T1_R5_01: GET /api/navigation returns navigation structure with tour highlights for admin CMS', async () => {
-        query.mockResolvedValueOnce({ rows: [{ value: mockNavigationMenuWithHighlights }] });
+        query
+          .mockResolvedValueOnce({ rows: [{ value: mockNavigationMenuWithHighlights }] })
+          .mockResolvedValueOnce(null);
         const res = await request(app).get('/api/navigation');
         expect(res.status).toBe(200);
         expect(res.body[0]).toHaveProperty('tourHighlights');
@@ -437,7 +439,9 @@ describe('Kraft Your Trip — Comprehensive E2E Requirements Test Suite (R1 - R1
       });
 
       it('T1_R5_04: Highlights persisted in Navigation CMS reflect on public customer site representations', async () => {
-        query.mockResolvedValueOnce({ rows: [{ value: mockNavigationMenuWithHighlights }] });
+        query
+          .mockResolvedValueOnce({ rows: [{ value: mockNavigationMenuWithHighlights }] })
+          .mockResolvedValueOnce(null);
         const res = await request(app).get('/api/navigation');
         expect(res.status).toBe(200);
         const highlights = res.body[0].tourHighlights.filter(h => h.active);

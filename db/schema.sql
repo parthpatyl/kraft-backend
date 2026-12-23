@@ -229,6 +229,7 @@ CREATE TABLE IF NOT EXISTS corporate_packages (
     destination VARCHAR(255) NOT NULL,
     nights VARCHAR(50),
     starting_price NUMERIC(10,2),
+    currency VARCHAR(3) NOT NULL DEFAULT 'INR',
     category VARCHAR(50) NOT NULL CHECK (category IN ('india', 'international')),
     image_url TEXT,
     description TEXT,

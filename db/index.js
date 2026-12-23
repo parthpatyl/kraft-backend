@@ -194,6 +194,7 @@ export const migrationsReady = (async () => {
         destination VARCHAR(255) NOT NULL,
         nights VARCHAR(50),
         starting_price NUMERIC(10,2),
+        currency VARCHAR(3) NOT NULL DEFAULT 'INR',
         category VARCHAR(50) NOT NULL,
         image_url TEXT,
         description TEXT,
@@ -302,6 +303,9 @@ export const migrationsReady = (async () => {
   );
   await migrate('corporate_packages: itinerary', () =>
     pool.query(`ALTER TABLE corporate_packages ADD COLUMN IF NOT EXISTS itinerary JSONB DEFAULT '[]'::jsonb`)
+  );
+  await migrate('corporate_packages: currency', () =>
+    pool.query(`ALTER TABLE corporate_packages ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'INR'`)
   );
 
   await migrate('clients: wallet_balance type', async () => {

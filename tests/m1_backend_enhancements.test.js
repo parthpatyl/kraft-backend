@@ -729,7 +729,9 @@ describe('Milestone 1: Backend Core, Schema Migrations & API Endpoints', () => {
           ],
         },
       ];
-      query.mockResolvedValueOnce({ rows: [{ value: mockNav }] });
+      query
+        .mockResolvedValueOnce({ rows: [{ value: mockNav }] })
+        .mockResolvedValueOnce(null);
 
       const res = await request(app).get('/api/navigation');
       expect(res.status).toBe(200);

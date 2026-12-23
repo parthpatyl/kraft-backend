@@ -901,7 +901,7 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
 
 // PUBLIC POST booking/inquiry (from Customer Site)
 router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
-  let { name, email, phone, packageId, startDate, endDate, guests, adults, children, groupMembers, notes, departureId } = req.body;
+  let { name, email, phone, packageId, startDate, endDate, guests, adults, children, childAges, groupMembers, notes, departureId } = req.body;
 
   const leadSource = req.body.leadSource || req.body.lead_source || null;
   const referralName = req.body.referralName || req.body.referral_name || null;
@@ -981,6 +981,24 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     const estAmountCheck = validatePrice(req.body.estimatedAmount, 'Estimated amount');
     if (!estAmountCheck.isValid) {
       return res.status(400).json({ error: estAmountCheck.error, field: 'estimatedAmount' });
+    }
+  }
+
+  let normalizedChildAges = null;
+  if (childAges !== undefined && childAges !== null) {
+    if (!Array.isArray(childAges) || childAges.length > 50) {
+      return res.status(400).json({ error: 'childAges must be an array of up to 50 integers between 0 and 17', field: 'childAges' });
+    }
+    normalizedChildAges = [];
+    for (const age of childAges) {
+      if (typeof age === 'boolean') {
+        return res.status(400).json({ error: 'Each child age must be an integer between 0 and 17', field: 'childAges' });
+      }
+      const ageCheck = validateInteger(age, { min: 0, max: 17, fieldName: 'Child age' });
+      if (!ageCheck.isValid) {
+        return res.status(400).json({ error: ageCheck.error, field: 'childAges' });
+      }
+      normalizedChildAges.push(ageCheck.value);
     }
   }
 
@@ -1312,29 +1330,37 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       logger.error('Booking inquiry email queue failed', { bookingId, error: err.message });
     });
 
-    // 7. Create enquiry status record so BK-* IDs have trackable status
-    query(
-      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, status, submitted_at, adults, children)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'logged', $9, $10, $11)
-       ON CONFLICT (id) DO NOTHING`,
-      [
-        bookingId,
-        name.trim(),
-        email,
-        phone.trim(),
-        (packageId === 'custom-other' && req.body.customDestination)
-          ? req.body.customDestination.trim()
-          : packageNameSelected,
-        startDate,
-        guestCount,
-        notes || '',
-        new Date().toISOString(),
-        resolvedAdults,
-        resolvedChildren,
-      ]
-    ).catch((err) => {
+    // 7. Create enquiry status record so BK-* IDs have trackable status & appear in Enquiries list
+    const enquiryPreferences = normalizedChildAges !== null
+      ? JSON.stringify({ childAges: normalizedChildAges })
+      : null;
+    try {
+      await query(
+        `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, preferences, status, lead_source, referral_name, submitted_at, adults, children)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'logged', $10, $11, $12, $13, $14)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          bookingId,
+          name.trim(),
+          email,
+          phone.trim(),
+          (packageId === 'custom-other' && req.body.customDestination)
+            ? req.body.customDestination.trim()
+            : packageNameSelected,
+          startDate,
+          guestCount,
+          notes || '',
+          enquiryPreferences,
+          finalLeadSource,
+          referralName,
+          new Date().toISOString(),
+          resolvedAdults,
+          resolvedChildren,
+        ]
+      );
+    } catch (err) {
       logger.error('Failed to create enquiry status record for BK-* booking', { bookingId, error: err.message });
-    });
+    }
 
     res.status(201).json({
       message: discountType === 'group'

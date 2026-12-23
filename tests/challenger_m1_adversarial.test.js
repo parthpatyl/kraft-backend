@@ -490,8 +490,8 @@ describe('Empirical Adversarial & Boundary Stress Test Suite — Milestone 1', (
           email: 'utc@example.com',
           phone: '+14155559988',
           packageId: 'pkg-tz',
-          startDate: '2026-11-20T00:00:00.000Z',
-          endDate: '2026-11-25T23:59:59.000Z',
+          startDate: '2027-11-20T00:00:00.000Z',
+          endDate: '2027-11-25T23:59:59.000Z',
         });
       expect(resUtc.status).toBe(201);
 
@@ -504,8 +504,8 @@ describe('Empirical Adversarial & Boundary Stress Test Suite — Milestone 1', (
           email: 'ist@example.com',
           phone: '+14155559988',
           packageId: 'pkg-tz',
-          startDate: '2026-11-20T10:30:00+05:30',
-          endDate: '2026-11-25T18:00:00+05:30',
+          startDate: '2027-11-20T10:30:00+05:30',
+          endDate: '2027-11-25T18:00:00+05:30',
         });
       expect(resIst.status).toBe(201);
 
@@ -518,8 +518,8 @@ describe('Empirical Adversarial & Boundary Stress Test Suite — Milestone 1', (
           email: 'est@example.com',
           phone: '+14155559988',
           packageId: 'pkg-tz',
-          startDate: '2026-11-20T08:00:00-05:00',
-          endDate: '2026-11-25T17:00:00-05:00',
+          startDate: '2027-11-20T08:00:00-05:00',
+          endDate: '2027-11-25T17:00:00-05:00',
         });
       expect(resEst.status).toBe(201);
     });
