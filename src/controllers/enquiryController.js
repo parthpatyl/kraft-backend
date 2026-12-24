@@ -183,7 +183,7 @@ export async function getEnquiryById(req, res) {
     const user = tryDecodeUser(req);
     const isAuthenticated = !!user;
 
-    const { rows } = await query('SELECT * FROM enquiries WHERE id = $1', [id]);
+    const { rows } = await query('SELECT * FROM enquiries WHERE id = $1 OR short_ref = $1', [id]);
     if (rows.length > 0) {
       const row = rows[0];
       const { adults, children } = resolveLegacyGuestCounts(row);
@@ -191,6 +191,7 @@ export async function getEnquiryById(req, res) {
         status: 'success',
         data: {
           id: row.id,
+          shortRef: formatDisplayRef(row.id, row.short_ref),
           name: isAuthenticated ? row.name : maskName(row.name),
           email: isAuthenticated ? row.email : maskEmail(row.email),
           phone: isAuthenticated ? row.phone : maskPhone(row.phone),

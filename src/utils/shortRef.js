@@ -23,5 +23,10 @@ export function formatDisplayRef(id, shortRef) {
   if (uuidMatch) {
     return `${uuidMatch[1].toUpperCase()}-${uuidMatch[2].toUpperCase()}`;
   }
+  // Fallback for legacy timestamped ENQ IDs (e.g. ENQ-MY1ZQG95-C4372D -> ENQ-C4372D)
+  const legacyEnqMatch = id.match(/^ENQ-[A-Z0-9]+-([A-Z0-9]{6})$/i);
+  if (legacyEnqMatch) {
+    return `ENQ-${legacyEnqMatch[1].toUpperCase()}`;
+  }
   return id;
 }

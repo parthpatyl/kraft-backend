@@ -24,6 +24,7 @@ describe('QA Feedback Fixes', () => {
     expect(ref).toMatch(/^BK-[0-9A-F]{6}$/);
     expect(formatDisplayRef('BK-97111dd3-c7cb-43ec-87af-004a04d20114', 'BK-8F3A2C')).toBe('BK-8F3A2C');
     expect(formatDisplayRef('BK-97111dd3-c7cb-43ec-87af-004a04d20114', null)).toBe('BK-97111DD3');
+    expect(formatDisplayRef('ENQ-MY1ZQG95-C4372D', null)).toBe('ENQ-C4372D');
   });
 
   it('DELETE /api/enquiries/:id is restricted to admin (delete:bookings)', async () => {
