@@ -126,6 +126,22 @@ router.post('/', requirePermission('create:packages', 'write:packages'), async (
 
     const finalItinerary = typeof itinerary === 'string' ? itinerary : JSON.stringify(itinerary || []);
 
+    // Guard against duplicate accidental double-submissions for the same package & date range
+    if (packageId && departureDate) {
+      const dupCheck = await query(
+        `SELECT id FROM group_departures
+         WHERE package_id = $1 AND departure_date = $2 AND COALESCE(return_date, departure_date) = COALESCE($3::date, $2::date)
+         LIMIT 1`,
+        [packageId, departureDate, returnDate || null]
+      );
+      if (dupCheck.rows.length > 0) {
+        return res.status(409).json({
+          error: 'A departure for this package and date range already exists.',
+          existingId: dupCheck.rows[0].id,
+        });
+      }
+    }
+
     const result = await query(
       `INSERT INTO group_departures (package_id, title, departure_date, return_date, slots_total, price_modifier, cost_price, cta_badge, inclusions, exclusions, highlights, itinerary, status, notes, terms_and_conditions)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)

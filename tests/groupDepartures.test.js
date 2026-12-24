@@ -150,6 +150,7 @@ describe('Group Departures API Routes', () => {
 
     it('allows admin role with create:packages permission to create a departure', async () => {
       const adminToken = jwt.sign({ id: 1, role: 'admin' }, process.env.JWT_SECRET);
+      query.mockResolvedValueOnce({ rows: [] }); // duplicate check
       query.mockResolvedValueOnce({ rows: [{ id: 1 }] }); // INSERT returning id
       query.mockResolvedValueOnce({ rows: [sampleDepartureRow] }); // SELECT full row
 
@@ -179,6 +180,7 @@ describe('Group Departures API Routes', () => {
 
     it('allows operations role with write:packages permission to create a departure', async () => {
       const opsToken = jwt.sign({ id: 2, role: 'operations' }, process.env.JWT_SECRET);
+      query.mockResolvedValueOnce({ rows: [] }); // duplicate check
       query.mockResolvedValueOnce({ rows: [{ id: 1 }] }); // INSERT returning id
       query.mockResolvedValueOnce({ rows: [sampleDepartureRow] }); // SELECT full row
 
@@ -378,10 +380,10 @@ describe('Group Departures API Routes', () => {
       expect(res.body.booking).toHaveProperty('taxAmount', 3750);
       expect(res.body.booking).toHaveProperty('netAmount', 78750);
 
-      // Verify slot increment queries were invoked for departure
-      expect(mockDbClient.query).toHaveBeenCalledWith(
-        expect.stringContaining('UPDATE group_departures SET slots_booked = slots_booked + $1'),
-        [2, 1]
+      // Inquiries must NOT decrement departure or package slots until converted/confirmed in admin
+      expect(mockDbClient.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE group_departures SET slots_booked'),
+        expect.anything()
       );
     });
 

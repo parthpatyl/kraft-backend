@@ -13,6 +13,7 @@ import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
 import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger, validateChildAges, resolveChildAgesForCount, resolveLegacyGuestCounts } from '../src/utils/validation.js';
 import { parsePagination, buildPaginatedResponse } from '../src/utils/pagination.js';
+import { generateShortRef, formatDisplayRef } from '../src/utils/shortRef.js';
 
 const router = Router();
 
@@ -49,6 +50,7 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
 
   return {
     id: row.id,
+    shortRef: formatDisplayRef(row.id, row.short_ref),
     client: row.client_name,
     client_id: row.client_id,
     clientEmail: row.client_email || '',
@@ -342,8 +344,9 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     await dbClient.query('BEGIN');
     began = true;
 
-    // Atomic slot increment — consume guestCount slots
-    if (packageId) {
+    // Atomic slot increment — consume guestCount slots only for active bookings (Pending / Confirmed)
+    const effectiveBookingStatus = status || 'Pending';
+    if (packageId && effectiveBookingStatus !== 'Cancelled') {
       const slotRes = await dbClient.query(
         'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
         [guestCount, packageId]
@@ -355,9 +358,10 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
       }
     }
 
+    const shortRef = req.body.shortRef || generateShortRef('BK');
     const insResult = await dbClient.query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children, child_ages)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, special_directives, cancellation_reason, lead_source, referral_name, adults, children, child_ages, short_ref)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
       RETURNING *
     `, [
       id, client, clientId, packageName, packageId, departureId,
@@ -372,7 +376,8 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
       referralName,
       resolvedAdults,
       resolvedChildren,
-      JSON.stringify(resolvedChildAges)
+      JSON.stringify(resolvedChildAges),
+      shortRef
     ]);
 
     // Log to client logs
@@ -1267,39 +1272,16 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       client = newClientRes.rows[0];
     }
 
-    // 3. Atomic slot increment — consume guestCount slots (only for real packages)
-    if (packageIdSelected) {
-      const slotRes = await dbClient.query(
-        'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
-        [guestCount, packageIdSelected]
-      );
-      if (slotRes.rows.length === 0) {
-        await dbClient.query('ROLLBACK');
-        began = false;
-        return res.status(400).json({ error: `Not enough booking slots remaining for ${packageNameSelected}. Requested ${guestCount} slots.` });
-      }
-    }
+    // 3. Do NOT decrement package/departure slots on customer inquiry submission.
+    // Slots are only reserved when an admin creates a Pending/Confirmed booking.
+    const resolvedDepartureId = departureId || null;
 
-    // 3b. Deduct group departure slots if departureId provided
-    let resolvedDepartureId = null;
-    if (departureId) {
-      const departureRes = await dbClient.query(
-        'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING id',
-        [guestCount, departureId]
-      );
-      if (departureRes.rows.length === 0) {
-        await dbClient.query('ROLLBACK');
-        began = false;
-        return res.status(400).json({ error: 'Not enough slots remaining for this departure date.' });
-      }
-      resolvedDepartureId = departureId;
-    }
-
-    // 4. Create the booking inquiry
+    // 4. Create the booking inquiry with a short readable reference alias
+    const shortRef = generateShortRef('BK');
     const finalLeadSource = leadSource || (isItineraryDownload ? 'Itinerary Download' : null);
     const bookingRes = await dbClient.query(`
-      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children, child_ages)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
+      INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children, child_ages, short_ref)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
       RETURNING *
     `, [
       bookingId, client.name, client.id,
@@ -1314,7 +1296,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       referralName,
       resolvedAdults,
       resolvedChildren,
-      JSON.stringify(resolvedInqChildAges)
+      JSON.stringify(resolvedInqChildAges),
+      shortRef
     ]);
 
     // 5. Append system log to client
@@ -1322,8 +1305,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
     const logsRes = await dbClient.query('SELECT logs FROM clients WHERE id = $1', [client.id]);
     const currentLogs = logsRes.rows[0]?.logs || [];
     let logText = isItineraryDownload
-      ? `System: Captured lead via Itinerary Download for "${packageNameSelected}" (Booking ID: ${bookingId})`
-      : `System: Submitted online inquiry for "${packageNameSelected}" (Booking ID: ${bookingId}, Guests: ${guestCount})`;
+      ? `System: Captured lead via Itinerary Download for "${packageNameSelected}" (Ref: ${shortRef})`
+      : `System: Submitted online inquiry for "${packageNameSelected}" (Ref: ${shortRef}, Guests: ${guestCount})`;
     if (discountType === 'group') {
       logText += ` — Group discount of ${discountPercent}% applied (${currencySymbol}${discountValue.toLocaleString(currencyLocale)} off)`;
     }
@@ -1348,9 +1331,9 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
         html: renderAuthEmail({
           badge: 'New Booking Inquiry',
           title: packageNameSelected,
-          intro: `A new online booking inquiry (${bookingId}) has been submitted by ${name.trim()}.`,
+          intro: `A new online booking inquiry (${shortRef}) has been submitted by ${name.trim()}.`,
           details: [
-            { label: 'Reference ID', value: bookingId, mono: true },
+            { label: 'Reference ID', value: shortRef, mono: true },
             { label: 'Client Name', value: name.trim() },
             { label: 'Client Email', value: `<a href="mailto:${escapeHtml(email)}" style="color: #b45309; text-decoration: none;">${escapeHtml(email)}</a>`, rawHtml: true },
             { label: 'Phone', value: `<a href="tel:${escapeHtml(cleanPhone)}" style="color: #1c1917; text-decoration: none;">${escapeHtml(cleanPhone)}</a>`, mono: true, rawHtml: true },
@@ -1364,7 +1347,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
           secondaryCtaUrl: waLink,
           footerNote: 'Respond promptly to confirm availability and share a tailored itinerary.',
         }),
-        text: `New booking inquiry from ${name.trim()} (${email}, ${cleanPhone}) for ${packageNameSelected}. Booking ID: ${bookingId}. Guests: ${guestCount}. Value: ${currencySymbol}${netAmount.toLocaleString(currencyLocale)}.`
+        text: `New booking inquiry from ${name.trim()} (${email}, ${cleanPhone}) for ${packageNameSelected}. Ref: ${shortRef}. Guests: ${guestCount}. Value: ${currencySymbol}${netAmount.toLocaleString(currencyLocale)}.`
       }).catch(err => {
         logger.warn('Direct SMTP admin alert failed', { error: err.message });
       });
@@ -1374,7 +1357,8 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
 
     // 6. Queue confirmation emails (non-blocking, fire-and-forget)
     processEnquiryEmails({
-      id: bookingId,
+      id: shortRef,
+      shortRef,
       name: name.trim(),
       email,
       phone: phone.trim(),

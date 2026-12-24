@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import logger from '../utils/logger.js';
 import { processEnquiryEmails } from '../services/emailQueue.js';
+import { generateShortRef, formatDisplayRef } from '../utils/shortRef.js';
 import { query } from '../../db/index.js';
 import jwt from 'jsonwebtoken';
 import { resolveLegacyGuestCounts } from '../utils/validation.js';
@@ -68,8 +69,10 @@ export async function submitEnquiry(req, res) {
       ? { ...(enquiryData.preferences || {}), childAges }
       : (enquiryData.preferences || null);
 
+    const shortRef = generateShortRef('ENQ');
     const enquiry = {
       id,
+      shortRef,
       ...enquiryData,
       guests,
       adults,
@@ -82,8 +85,8 @@ export async function submitEnquiry(req, res) {
     };
 
     await query(
-      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, preferences, submitted_at, lead_source, referral_name, adults, children)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+      `INSERT INTO enquiries (id, name, email, phone, destination, travel_date, guests, notes, preferences, submitted_at, lead_source, referral_name, adults, children, short_ref)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
       [
         enquiry.id,
         enquiry.name,
@@ -98,7 +101,8 @@ export async function submitEnquiry(req, res) {
         enquiry.leadSource,
         enquiry.referralName,
         enquiry.adults,
-        enquiry.children
+        enquiry.children,
+        enquiry.shortRef
       ]
     );
 
@@ -106,7 +110,7 @@ export async function submitEnquiry(req, res) {
       `INSERT INTO notifications (message, type, link_url, link_type)
        VALUES ($1, $2, $3, $4)`,
       [
-        `New travel enquiry received for ${enquiry.destination} from ${enquiry.name} (${id})`,
+        `New travel enquiry received for ${enquiry.destination} from ${enquiry.name} (${shortRef})`,
         'enquiry',
         `enquiry:${id}`,
         'enquiry'
@@ -212,12 +216,12 @@ export async function getEnquiryById(req, res) {
       const enquiryStatus = statusRows.length > 0 ? statusRows[0].status : 'logged';
 
       const { rows: bRows } = await query(`
-        SELECT b.id, b.client_name, b.package_name, b.guests, b.adults, b.children, b.notes,
+        SELECT b.id, b.short_ref, b.client_name, b.package_name, b.guests, b.adults, b.children, b.notes,
                b.start_date, b.departure_date, b.created_at, b.lead_source, b.referral_name,
                c.email, c.phone
         FROM bookings b
         LEFT JOIN clients c ON c.id = b.client_id
-        WHERE b.id = $1
+        WHERE b.id = $1 OR b.short_ref = $1
       `, [id]);
 
       if (bRows.length > 0) {
@@ -227,6 +231,7 @@ export async function getEnquiryById(req, res) {
           status: 'success',
           data: {
             id: b.id,
+            shortRef: formatDisplayRef(b.id, b.short_ref),
             name: isAuthenticated ? b.client_name : maskName(b.client_name),
             email: isAuthenticated ? (b.email || '') : maskEmail(b.email || ''),
             phone: isAuthenticated ? (b.phone || '') : maskPhone(b.phone || ''),
@@ -266,7 +271,7 @@ export async function getEnquiryById(req, res) {
 export async function listEnquiries(req, res) {
   try {
     const { rows } = await query(
-      `SELECT id, name, email, phone, destination, travel_date, guests, adults, children, notes,
+      `SELECT id, short_ref, name, email, phone, destination, travel_date, guests, adults, children, notes,
               preferences, status, submitted_at, lead_source, referral_name
        FROM enquiries
        ORDER BY submitted_at DESC
@@ -277,6 +282,7 @@ export async function listEnquiries(req, res) {
       const { adults, children } = resolveLegacyGuestCounts(row);
       return {
         id: row.id,
+        shortRef: formatDisplayRef(row.id, row.short_ref),
         name: row.name,
         email: row.email,
         phone: row.phone,
@@ -315,7 +321,7 @@ export async function updateEnquiryStatus(req, res) {
     }
 
     const { rowCount } = await query(
-      'UPDATE enquiries SET status = $1 WHERE id = $2',
+      'UPDATE enquiries SET status = $1 WHERE id = $2 OR short_ref = $2',
       [status, id]
     );
 
@@ -496,6 +502,35 @@ export async function convertToBooking(req, res) {
   } catch (err) {
     logger.error('Error converting enquiry to booking', { error: err.message, stack: err.stack });
     return res.status(500).json({ status: 'error', message: 'Failed to convert enquiry to booking.' });
+  }
+}
+
+export async function deleteEnquiry(req, res) {
+  try {
+    const { id } = req.params;
+    const { rows } = await query(
+      'DELETE FROM enquiries WHERE id = $1 OR short_ref = $1 RETURNING id, short_ref',
+      [id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ status: 'error', message: 'Enquiry not found' });
+    }
+
+    logger.info('Enquiry deleted by admin', {
+      enquiryId: rows[0].id,
+      shortRef: rows[0].short_ref || null,
+      deletedBy: req.user?.id || null,
+    });
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Enquiry deleted successfully',
+      data: { id: rows[0].id, shortRef: formatDisplayRef(rows[0].id, rows[0].short_ref) },
+    });
+  } catch (err) {
+    logger.error('Error deleting enquiry', { error: err.message, stack: err.stack });
+    return res.status(500).json({ status: 'error', message: 'Failed to delete enquiry.' });
   }
 }
 

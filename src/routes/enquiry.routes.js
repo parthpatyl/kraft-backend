@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import validateEnquiry from '../middlewares/enquiryValidation.js';
 import requireAuth from '../../middleware/requireAuth.js';
+import { requirePermission } from '../../middleware/requireRole.js';
 import { publicFormLimiter } from '../../middleware/rateLimiter.js';
 import {
   submitEnquiry,
@@ -9,6 +10,7 @@ import {
   listEnquiries,
   updateEnquiryStatus,
   convertToBooking,
+  deleteEnquiry,
 } from '../controllers/enquiryController.js';
 
 const router = Router();
@@ -18,6 +20,7 @@ router.post('/submit', publicFormLimiter, validateEnquiry, submitEnquiry);
 router.get('/', requireAuth, listEnquiries);
 router.put('/:id/status', requireAuth, updateEnquiryStatus);
 router.post('/:id/convert-to-booking', requireAuth, convertToBooking);
+router.delete('/:id', requirePermission('delete:bookings'), deleteEnquiry);
 router.get('/:id', publicFormLimiter, getEnquiryById);
 
 export default router;

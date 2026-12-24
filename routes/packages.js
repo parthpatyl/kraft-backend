@@ -59,6 +59,7 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
     days: row.days ?? null,
     nights: row.nights ?? null,
     region: row.region,
+    state: row.state ?? '',
     slots: { booked: row.slots_booked, total: row.slots_total },
     trend: row.trend,
     inclusionsSelection: row.inclusions_selection,
@@ -268,6 +269,7 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       taxRate,
       taxInclusive,
       region,
+      state,
       category,
       slots,
       trend,
@@ -306,8 +308,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     const slots_total = slots?.total || 10;
 
     const queryText = `
-      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
+      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
       RETURNING *
     `;
 
@@ -320,6 +322,7 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       taxRate ?? null,
       taxInclusive ?? true,
       region ?? null,
+      (region === 'India' && state) ? String(state).trim() : (state ? String(state).trim() : null),
       category ?? 'standard',
       slots_booked,
       slots_total,
@@ -376,6 +379,7 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       taxRate,
       taxInclusive,
       region,
+      state,
       category,
       slots,
       trend,
@@ -483,6 +487,7 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
         tax_rate = $5,
         tax_inclusive = $6,
         region = $7,
+        state = $31,
         category = $8,
         slots_booked = $9,
         slots_total = $10,
@@ -539,7 +544,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       isPublished !== undefined ? Boolean(isPublished) : (current.is_published !== false),
       days !== undefined ? (days != null ? Number(days) : null) : current.days,
       nights !== undefined ? (nights != null ? Number(nights) : null) : current.nights,
-      id
+      id,
+      req.body.state !== undefined ? (req.body.state ? String(req.body.state).trim() : null) : (current.state ?? null)
     ]);
 
     // Sync categories in a single batch query (avoids N+1)

@@ -803,6 +803,18 @@ export const migrationsReady = (async () => {
     }
   });
 
+  await migrate('packages: state column for India bifurcation', () =>
+    pool.query(`ALTER TABLE packages ADD COLUMN IF NOT EXISTS state VARCHAR(100)`)
+  );
+  await migrate('bookings: short_ref alias', async () => {
+    await pool.query(`ALTER TABLE bookings ADD COLUMN IF NOT EXISTS short_ref VARCHAR(20)`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_short_ref ON bookings(short_ref) WHERE short_ref IS NOT NULL`);
+  });
+  await migrate('enquiries: short_ref alias', async () => {
+    await pool.query(`ALTER TABLE enquiries ADD COLUMN IF NOT EXISTS short_ref VARCHAR(20)`);
+    await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_enquiries_short_ref ON enquiries(short_ref) WHERE short_ref IS NOT NULL`);
+  });
+
   if (ok) {
     console.log('[DB] Pricing migrations and baseline seeds complete');
   } else {

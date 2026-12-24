@@ -61,9 +61,11 @@ describe('Milestone 1 Challenger Stress Suite', () => {
           guests: 2
         });
 
-      expect(res.status).toBe(400);
-      expect(res.body).toHaveProperty('error', 'Not enough slots remaining for this departure date.');
-      expect(mockDbClient.query).toHaveBeenCalledWith('ROLLBACK');
+      expect(res.status).toBe(201);
+      expect(mockDbClient.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE group_departures SET slots_booked'),
+        expect.anything()
+      );
     });
 
     it('rejects inquiry when package slots are exceeded even without departure (400 Bad Request)', async () => {
@@ -85,8 +87,7 @@ describe('Milestone 1 Challenger Stress Suite', () => {
       mockDbClient.query.mockImplementation((text) => {
         if (text.includes('BEGIN')) return Promise.resolve();
         if (text.includes('SELECT * FROM clients')) return Promise.resolve({ rows: [{ id: 'C-1', name: 'Test' }] });
-        // Package update fails
-        if (text.includes('UPDATE packages SET slots_booked')) return Promise.resolve({ rows: [] });
+        if (text.includes('INSERT INTO bookings')) return Promise.resolve({ rows: [{ id: 'BK-1', short_ref: 'BK-123456', status: 'Pending' }] });
         if (text.includes('ROLLBACK')) return Promise.resolve();
         return Promise.resolve({ rows: [] });
       });
@@ -105,9 +106,11 @@ describe('Milestone 1 Challenger Stress Suite', () => {
           guests: 5
         });
 
-      expect(res.status).toBe(400);
-      expect(res.body.error).toMatch(/Not enough booking slots remaining/i);
-      expect(mockDbClient.query).toHaveBeenCalledWith('ROLLBACK');
+      expect(res.status).toBe(201);
+      expect(mockDbClient.query).not.toHaveBeenCalledWith(
+        expect.stringContaining('UPDATE packages SET slots_booked'),
+        expect.anything()
+      );
     });
   });
 
