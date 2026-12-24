@@ -4,6 +4,7 @@ import jwt from 'jsonwebtoken';
 import app from '../server.js';
 import { query, getClient } from '../db/index.js';
 import validateEnquiry from '../src/middlewares/enquiryValidation.js';
+import { mapBookingToFrontend } from '../routes/bookings.js';
 
 vi.mock('../db/index.js', () => ({
   query: vi.fn(),
@@ -736,6 +737,68 @@ describe('Corporate Currency, Enquiry Validation & ChildAges Enhancements', () =
       expect(res.status).toBe(200);
       expect(updatedClientPrefs).toEqual({ seat: 'Window', childAges: [2, 8] });
       expect(insertedBookingChildAges).toEqual([2, 8]);
+    });
+  });
+
+  describe('6. Legacy Guest Count Safeguard (guests > 1 with adults=1, children=0)', () => {
+    it('listEnquiries and getEnquiryById resolve adults = guests for migrated legacy rows', async () => {
+      const legacyRow = {
+        id: 'ENQ-LEGACY-2',
+        name: 'Vikram Singh',
+        email: 'vikram@example.com',
+        phone: '+919876543210',
+        destination: 'Ladakh Expedition',
+        travel_date: '2027-07-01',
+        guests: 2,
+        adults: 1,
+        children: 0,
+        notes: 'Legacy row',
+        preferences: null,
+        status: 'logged',
+        lead_source: null,
+        referral_name: null,
+        submitted_at: '2026-06-01T10:00:00.000Z',
+      };
+
+      query.mockResolvedValueOnce({ rows: [legacyRow] });
+      const listRes = await request(app)
+        .get('/api/enquiries')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data[0]).toMatchObject({ guests: 2, adults: 2, children: 0 });
+
+      query.mockResolvedValueOnce({ rows: [legacyRow] });
+      const singleRes = await request(app)
+        .get('/api/enquiries/ENQ-LEGACY-2')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(singleRes.status).toBe(200);
+      expect(singleRes.body.data).toMatchObject({ guests: 2, adults: 2, children: 0 });
+    });
+
+    it('mapBookingToFrontend resolves adults = guests for legacy bookings without overriding explicit splits', () => {
+      const legacyMapped = mapBookingToFrontend({
+        id: 'BK-LEG-1',
+        client_name: 'Legacy Client',
+        package_name: 'Goa',
+        guests: 3,
+        adults: 1,
+        children: 0,
+        amount: 30000,
+        status: 'Confirmed',
+      });
+      expect(legacyMapped).toMatchObject({ guests: 3, adults: 3, children: 0 });
+
+      const explicitChildMapped = mapBookingToFrontend({
+        id: 'BK-EXP-1',
+        client_name: 'Family Client',
+        package_name: 'Goa',
+        guests: 3,
+        adults: 1,
+        children: 2,
+        amount: 30000,
+        status: 'Confirmed',
+      });
+      expect(explicitChildMapped).toMatchObject({ guests: 3, adults: 1, children: 2 });
     });
   });
 });

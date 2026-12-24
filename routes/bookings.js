@@ -11,7 +11,7 @@ import { renderAuthEmail, escapeHtml } from '../src/utils/authEmails.js';
 import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
-import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger, validateChildAges, resolveChildAgesForCount } from '../src/utils/validation.js';
+import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger, validateChildAges, resolveChildAgesForCount, resolveLegacyGuestCounts } from '../src/utils/validation.js';
 
 const router = Router();
 
@@ -44,6 +44,8 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
   const rate = inrToUsdRate > 0 ? inrToUsdRate : 0;
   const currency = normalizeCurrency(row.package_currency ?? row.currency);
 
+  const { adults, children } = resolveLegacyGuestCounts(row);
+
   return {
     id: row.id,
     client: row.client_name,
@@ -65,8 +67,8 @@ export function mapBookingToFrontend(row, { inrToUsdRate = 0 } = {}) {
     status: row.status,
     agent: row.agent || 'Unassigned',
     guests: row.guests || 1,
-    adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
-    children: row.children != null ? Number(row.children) : 0,
+    adults,
+    children,
     childAges: Array.isArray(row.child_ages) ? row.child_ages : [],
     groupMembers: row.group_members || [],
     notes: row.notes || '',

@@ -203,3 +203,13 @@ export function resolveChildAgesForCount(ages, childrenCount) {
   if (!Array.isArray(ages)) return [];
   return ages.slice(0, count);
 }
+
+export function resolveLegacyGuestCounts(row) {
+  const guests = Number(row?.guests) || 1;
+  const children = row?.children != null ? Number(row.children) : 0;
+  let adults = row?.adults != null ? Number(row.adults) : guests;
+  if (guests > 1 && adults === 1 && children === 0) {
+    adults = guests;
+  }
+  return { guests, adults, children };
+}

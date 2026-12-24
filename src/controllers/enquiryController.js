@@ -3,6 +3,7 @@ import logger from '../utils/logger.js';
 import { processEnquiryEmails } from '../services/emailQueue.js';
 import { query } from '../../db/index.js';
 import jwt from 'jsonwebtoken';
+import { resolveLegacyGuestCounts } from '../utils/validation.js';
 
 function tryDecodeUser(req) {
   const header = req.headers.authorization;
@@ -181,6 +182,7 @@ export async function getEnquiryById(req, res) {
     const { rows } = await query('SELECT * FROM enquiries WHERE id = $1', [id]);
     if (rows.length > 0) {
       const row = rows[0];
+      const { adults, children } = resolveLegacyGuestCounts(row);
       return res.status(200).json({
         status: 'success',
         data: {
@@ -191,8 +193,8 @@ export async function getEnquiryById(req, res) {
           destination: row.destination,
           travelDate: row.travel_date ? new Date(row.travel_date).toISOString().split('T')[0] : null,
           guests: row.guests,
-          adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
-          children: row.children != null ? Number(row.children) : 0,
+          adults,
+          children,
           childAges: Array.isArray(row.preferences?.childAges) ? row.preferences.childAges : [],
           notes: isAuthenticated ? row.notes : '[Content hidden for security]',
           preferences: isAuthenticated ? row.preferences : null,
@@ -220,6 +222,7 @@ export async function getEnquiryById(req, res) {
 
       if (bRows.length > 0) {
         const b = bRows[0];
+        const { adults, children } = resolveLegacyGuestCounts(b);
         return res.status(200).json({
           status: 'success',
           data: {
@@ -230,8 +233,8 @@ export async function getEnquiryById(req, res) {
             destination: b.package_name,
             travelDate: b.start_date ? b.start_date.toISOString().split('T')[0] : null,
             guests: b.guests,
-            adults: b.adults != null ? Number(b.adults) : (b.guests || 1),
-            children: b.children != null ? Number(b.children) : 0,
+            adults,
+            children,
             childAges: [],
             notes: isAuthenticated ? (b.notes || '') : '[Content hidden for security]',
             preferences: null,
@@ -270,24 +273,27 @@ export async function listEnquiries(req, res) {
        LIMIT 100`
     );
 
-    const enquiries = rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      email: row.email,
-      phone: row.phone,
-      destination: row.destination,
-      travelDate: row.travel_date ? new Date(row.travel_date).toISOString().split('T')[0] : null,
-      guests: row.guests,
-      adults: row.adults != null ? Number(row.adults) : (row.guests || 1),
-      children: row.children != null ? Number(row.children) : 0,
-      childAges: Array.isArray(row.preferences?.childAges) ? row.preferences.childAges : [],
-      notes: row.notes,
-      preferences: row.preferences,
-      status: row.status || 'logged',
-      leadSource: row.lead_source || null,
-      referralName: row.referral_name || null,
-      submittedAt: row.submitted_at,
-    }));
+    const enquiries = rows.map((row) => {
+      const { adults, children } = resolveLegacyGuestCounts(row);
+      return {
+        id: row.id,
+        name: row.name,
+        email: row.email,
+        phone: row.phone,
+        destination: row.destination,
+        travelDate: row.travel_date ? new Date(row.travel_date).toISOString().split('T')[0] : null,
+        guests: row.guests,
+        adults,
+        children,
+        childAges: Array.isArray(row.preferences?.childAges) ? row.preferences.childAges : [],
+        notes: row.notes,
+        preferences: row.preferences,
+        status: row.status || 'logged',
+        leadSource: row.lead_source || null,
+        referralName: row.referral_name || null,
+        submittedAt: row.submitted_at,
+      };
+    });
 
     return res.status(200).json({ status: 'success', data: enquiries });
   } catch (err) {
