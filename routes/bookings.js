@@ -357,6 +357,17 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
         return res.status(400).json({ error: `Not enough booking slots remaining for ${packageName}. Requested ${guestCount}, available slots insufficient.` });
       }
     }
+    if (departureId && effectiveBookingStatus !== 'Cancelled') {
+      const depSlotRes = await dbClient.query(
+        'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+        [guestCount, departureId]
+      );
+      if (depSlotRes.rows.length === 0) {
+        await dbClient.query('ROLLBACK');
+        began = false;
+        return res.status(400).json({ error: `Not enough departure slots remaining for the selected departure. Requested ${guestCount}, available slots insufficient.` });
+      }
+    }
 
     const shortRef = req.body.shortRef || generateShortRef('BK');
     const insResult = await dbClient.query(`
