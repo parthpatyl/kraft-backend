@@ -59,7 +59,7 @@ router.get('/', async (req, res, next) => {
         amadeus: { connected: false, endpoint: 'https://api.amadeus.com/v1/booking', key: '' },
         bedbank: { connected: true, endpoint: 'https://api.hotelbeds.com/hotel/v3', key: '••••••••••••••••••••' }
       },
-      specialOffers: [DEFAULT_PROMO_BANNER],
+      specialOffers: DEFAULT_PROMO_BANNERS,
       heroSection: {
         bgImage: '',
         titleMain: 'Kraft your perfect',
@@ -107,7 +107,7 @@ router.get('/', async (req, res, next) => {
       ? { ...defaultSettings, ...settingsRes.rows[0].value }
       : { ...defaultSettings };
 
-    merged.specialOffers = ensureDefaultBanner(merged.specialOffers);
+    merged.specialOffers = ensureDefaultBanners(merged.specialOffers);
 
     if (!merged.heroSection) {
       merged.heroSection = defaultSettings.heroSection;
@@ -198,12 +198,14 @@ router.put('/', requirePermission('write:settings'), async (req, res, next) => {
     const existingRes = await query("SELECT value FROM settings WHERE key = 'agency_settings'");
     const currentVal = (existingRes.rows && existingRes.rows[0]) ? existingRes.rows[0].value : {};
 
-    const existingDefault = (Array.isArray(currentVal.specialOffers) ? currentVal.specialOffers : [])
-      .find(o => o && (o.isDefault || o.id === 'default-1')) || DEFAULT_PROMO_BANNER;
+    const currentOffersList = Array.isArray(currentVal.specialOffers) ? currentVal.specialOffers : [];
+    const existingDefaults = DEFAULT_PROMO_BANNERS.map(
+      def => currentOffersList.find(o => o && o.id === def.id) || def
+    );
 
     const normalizedOffers = Array.isArray(req.body.specialOffers)
-      ? ensureDefaultBanner(req.body.specialOffers, existingDefault)
-      : ensureDefaultBanner(currentVal.specialOffers, existingDefault);
+      ? ensureDefaultBanners(req.body.specialOffers, existingDefaults)
+      : ensureDefaultBanners(currentVal.specialOffers, existingDefaults);
 
     // Deep merge to guarantee untouched sections/fields are preserved
     const newValue = {
@@ -239,29 +241,48 @@ router.put('/', requirePermission('write:settings'), async (req, res, next) => {
   }
 });
 
-const DEFAULT_PROMO_BANNER = {
-  id: 'default-1',
-  isDefault: true,
-  title: 'Plan a Custom Trip',
-  subtitle: 'Share your destination, dates, and group size to receive a custom itinerary and quote.',
-  imageUrl: '',
-  buttonText: 'Request Custom Quote',
-  linkUrl: 'booking',
-  placement: 'after_highlights',
-  style: 'showcase',
-  badgeText: 'Exclusive Opportunity',
-  startDate: '',
-  endDate: '',
-  isActive: true
-};
-
-function ensureDefaultBanner(offers, fallbackDefault = DEFAULT_PROMO_BANNER) {
-  const list = Array.isArray(offers) ? offers.filter(Boolean) : [];
-  const hasDefault = list.some(o => o.isDefault || o.id === 'default-1');
-  if (!hasDefault) {
-    return [fallbackDefault, ...list];
+const DEFAULT_PROMO_BANNERS = [
+  {
+    id: 'default-1',
+    isDefault: true,
+    title: 'Plan a Custom Trip',
+    subtitle: 'Share your destination, dates, and group size to receive a custom itinerary and quote.',
+    imageUrl: 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80',
+    buttonText: 'Request Custom Quote',
+    linkUrl: 'booking',
+    placement: 'after_highlights',
+    style: 'showcase',
+    badgeText: 'Exclusive Opportunity',
+    startDate: '',
+    endDate: '',
+    isActive: true
+  },
+  {
+    id: 'default-2',
+    isDefault: true,
+    title: 'Join a Scheduled Group Departure',
+    subtitle: 'Travel with curated small groups on fixed-date itineraries led by experienced tour directors.',
+    imageUrl: 'https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=1200&q=80',
+    buttonText: 'Explore Group Tours',
+    linkUrl: 'group-tours',
+    placement: 'after_packages',
+    style: 'showcase',
+    badgeText: 'Group Journeys',
+    startDate: '',
+    endDate: '',
+    isActive: true
   }
-  return list.map(o => (o.id === 'default-1' ? { ...o, isDefault: true } : o));
+];
+
+function ensureDefaultBanners(offers, fallbackDefaults = DEFAULT_PROMO_BANNERS) {
+  const list = Array.isArray(offers) ? offers.filter(Boolean) : [];
+  const normalized = list.map(o =>
+    (o.id === 'default-1' || o.id === 'default-2') ? { ...o, isDefault: true } : o
+  );
+  const missingDefaults = fallbackDefaults.filter(
+    def => !normalized.some(o => o.id === def.id)
+  );
+  return missingDefaults.length > 0 ? [...missingDefaults, ...normalized] : normalized;
 }
 
 // GET /api/settings/destination-carousel
