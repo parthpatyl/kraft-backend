@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { query } from '../../db/index.js';
+import { getBreaker } from './circuitBreaker.js';
 
 const ACCESS_TOKEN_TTL = '15m';
 const SESSION_SHORT_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -210,7 +211,7 @@ async function fetchGoogleJwks(forceRefresh = false) {
   if (!forceRefresh && cachedGoogleKeys.keys.length > 0 && now - cachedGoogleKeys.fetchedAt < JWKS_CACHE_MS) {
     return cachedGoogleKeys.keys;
   }
-  const res = await fetch(GOOGLE_JWKS_URL);
+  const res = await getBreaker('google-jwks', { timeoutMs: 8_000 }).exec(() => fetch(GOOGLE_JWKS_URL));
   if (!res.ok) {
     throw new Error(`Failed to fetch Google JWKS (${res.status})`);
   }

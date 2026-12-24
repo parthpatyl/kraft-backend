@@ -43,6 +43,15 @@ if (process.env.NODE_ENV !== 'production') {
       })
     ),
   }));
+} else {
+  // Always emit structured JSON logs to stdout in production (captured by GoDaddy/Passenger)
+  logger.add(new winston.transports.Console({
+    format: winston.format.combine(
+      winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
+      winston.format.errors({ stack: true }),
+      winston.format.json()
+    ),
+  }));
 }
 
 export default logger;

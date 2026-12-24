@@ -12,6 +12,7 @@ import emailConfig from '../src/config/email.config.js';
 import logger from '../src/utils/logger.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
 import { validateEmail, validatePhone, validateName, validatePrice, validateGuests, validateInteger, validateChildAges, resolveChildAgesForCount, resolveLegacyGuestCounts } from '../src/utils/validation.js';
+import { parsePagination, buildPaginatedResponse } from '../src/utils/pagination.js';
 
 const router = Router();
 
@@ -103,6 +104,27 @@ function formatDateToString(dateStr) {
 // GET all bookings
 router.get('/', requirePermission('read:bookings'), async (req, res, next) => {
   try {
+    const pagination = parsePagination(req.query);
+    if (pagination.enabled) {
+      const [result, settingsRes, countRes] = await Promise.all([
+        query(
+          `SELECT b.*, c.email AS client_email, c.phone AS client_phone, c.tier AS client_tier, c.status AS client_status,
+                  p.currency AS package_currency
+           FROM bookings b
+           LEFT JOIN clients c ON b.client_id = c.id
+           LEFT JOIN packages p ON b.package_id = p.id
+           ORDER BY b.created_at DESC
+           LIMIT $1 OFFSET $2`,
+          [pagination.limit, pagination.offset]
+        ),
+        query("SELECT value FROM settings WHERE key = 'agency_settings'"),
+        query('SELECT COUNT(*)::int AS total FROM bookings')
+      ]);
+      const inrToUsdRate = settingsRes.rows[0]?.value?.inrToUsdRate || 0;
+      const mapped = result.rows.map((row) => mapBookingToFrontend(row, { inrToUsdRate }));
+      return res.json(buildPaginatedResponse(mapped, countRes.rows[0]?.total ?? mapped.length, pagination));
+    }
+
     const [result, settingsRes] = await Promise.all([
       query(`
         SELECT b.*, c.email AS client_email, c.phone AS client_phone, c.tier AS client_tier, c.status AS client_status,
@@ -295,15 +317,17 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     );
 
     const adminUsers = await query("SELECT id, email, name FROM users WHERE role = 'admin'");
-    for (const admin of adminUsers.rows) {
-      await notifyAll({
-        userId: admin.id,
-        userEmail: admin.email,
-        message: `Operations user submitted custom-priced booking ${id} (${packageName}) for approval.`,
-        subject: `Approval Needed — New Custom-Priced Booking ${id}`,
-        link: 'tab:approvals?status=pending'
-      });
-    }
+    await Promise.allSettled(
+      adminUsers.rows.map((admin) =>
+        notifyAll({
+          userId: admin.id,
+          userEmail: admin.email,
+          message: `Operations user submitted custom-priced booking ${id} (${packageName}) for approval.`,
+          subject: `Approval Needed — New Custom-Priced Booking ${id}`,
+          link: 'tab:approvals?status=pending'
+        })
+      )
+    );
 
     return res.status(202).json({
       approvalPending: true,
@@ -502,15 +526,17 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
 
     // Notify admins
     const adminUsers = await query("SELECT id, email, name FROM users WHERE role = 'admin'");
-    for (const admin of adminUsers.rows) {
-      await notifyAll({
-        userId: admin.id,
-        userEmail: admin.email,
-        message: `Operations user requested pricing change on booking ${id}. Review in Approvals panel.`,
-        subject: `Approval Needed — Booking ${id} Pricing Change`,
-        link: 'tab:approvals?status=pending'
-      });
-    }
+    await Promise.allSettled(
+      adminUsers.rows.map((admin) =>
+        notifyAll({
+          userId: admin.id,
+          userEmail: admin.email,
+          message: `Operations user requested pricing change on booking ${id}. Review in Approvals panel.`,
+          subject: `Approval Needed — Booking ${id} Pricing Change`,
+          link: 'tab:approvals?status=pending'
+        })
+      )
+    );
 
     return res.status(202).json({
       approvalPending: true,
@@ -839,15 +865,17 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
 
     // Notify admins
     const adminUsers = await query("SELECT id, email, name FROM users WHERE role = 'admin'");
-    for (const admin of adminUsers.rows) {
-      await notifyAll({
-        userId: admin.id,
-        userEmail: admin.email,
-        message: `Operations user requested deletion of booking ${id} (${booking.package_name}). Review in Approvals panel.`,
-        subject: `Approval Needed — Booking ${id} Deletion`,
-        link: 'tab:approvals?status=pending'
-      });
-    }
+    await Promise.allSettled(
+      adminUsers.rows.map((admin) =>
+        notifyAll({
+          userId: admin.id,
+          userEmail: admin.email,
+          message: `Operations user requested deletion of booking ${id} (${booking.package_name}). Review in Approvals panel.`,
+          subject: `Approval Needed — Booking ${id} Deletion`,
+          link: 'tab:approvals?status=pending'
+        })
+      )
+    );
 
     return res.status(202).json({
       approvalPending: true,

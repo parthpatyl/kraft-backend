@@ -3,6 +3,7 @@ import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
 import { publicFormLimiter } from '../middleware/rateLimiter.js';
 import { validateEmail, validatePhone, validateName, validatePrice, validateInteger, validatePercentage, validateNumber } from '../src/utils/validation.js';
+import { parsePagination, buildPaginatedResponse } from '../src/utils/pagination.js';
 
 const router = Router();
 
@@ -20,6 +21,14 @@ function validateLeadFields(name, mobile, workEmail, companyName, message) {
 
 router.get('/', requirePermission('read:bookings'), async (req, res, next) => {
   try {
+    const pagination = parsePagination(req.query);
+    if (pagination.enabled) {
+      const [result, countRes] = await Promise.all([
+        query('SELECT * FROM corporate_leads ORDER BY submitted_at DESC LIMIT $1 OFFSET $2', [pagination.limit, pagination.offset]),
+        query('SELECT COUNT(*)::int AS total FROM corporate_leads')
+      ]);
+      return res.json(buildPaginatedResponse(result.rows, countRes.rows[0]?.total ?? result.rows.length, pagination));
+    }
     const result = await query('SELECT * FROM corporate_leads ORDER BY submitted_at DESC');
     res.json(result.rows);
   } catch (error) {

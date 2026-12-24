@@ -1,12 +1,17 @@
 import { Router } from 'express';
 import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
+import { appCache } from '../src/utils/cache.js';
 
 const router = Router();
 
 // GET all speciality categories
 router.get('/', async (req, res, next) => {
   try {
+    const cached = appCache.get('speciality_categories:all');
+    if (cached !== undefined) {
+      return res.json(cached);
+    }
     const result = await query(
       `SELECT 
         c.id, 
@@ -28,6 +33,7 @@ router.get('/', async (req, res, next) => {
        GROUP BY c.id
        ORDER BY c.sort_order ASC, c.id ASC`
     );
+    appCache.set('speciality_categories:all', result.rows, 120_000);
     res.json(result.rows);
   } catch (error) {
     next(error);
@@ -77,6 +83,7 @@ router.post('/', requirePermission('create:packages', 'write:settings'), async (
         is_active AS "isActive"`,
       [categoryId, name, subtitle, keyword, imageUrl || null, iconName, iconColor, iconBg, accentColor, defaultCount, sortOrder, isActive]
     );
+    appCache.invalidatePrefix('speciality_categories:');
     res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
@@ -136,6 +143,7 @@ router.put('/:id', requirePermission('write:packages', 'write:settings'), async 
       return res.status(404).json({ error: 'Category not found' });
     }
 
+    appCache.invalidatePrefix('speciality_categories:');
     res.json(result.rows[0]);
   } catch (error) {
     next(error);
@@ -153,6 +161,7 @@ router.delete('/:id', requirePermission('delete:packages', 'write:settings'), as
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Category not found' });
     }
+    appCache.invalidatePrefix('speciality_categories:');
     res.json({ message: 'Category deleted successfully', id });
   } catch (error) {
     next(error);

@@ -3,6 +3,8 @@ import { query } from '../db/index.js';
 import requireAuth from '../middleware/requireAuth.js';
 import { requirePermission } from '../middleware/requireRole.js';
 import { validateName, validateRating } from '../src/utils/validation.js';
+import { appCache } from '../src/utils/cache.js';
+import { parsePagination, buildPaginatedResponse } from '../src/utils/pagination.js';
 
 const router = Router();
 
@@ -10,32 +12,55 @@ const router = Router();
 router.get('/', async (req, res, next) => {
   try {
     const { type, role, status } = req.query;
-    let sql = 'SELECT * FROM testimonials WHERE 1=1';
+    const pagination = parsePagination(req.query);
+    const authHeader = req.headers.authorization;
+    const hasAuth = Boolean(authHeader && authHeader.startsWith('Bearer '));
+    const cacheKey = !hasAuth
+      ? `testimonials:public:${type || ''}:${role || ''}:${status || ''}:${pagination.enabled ? `${pagination.page}:${pagination.limit}` : 'all'}`
+      : null;
+
+    if (cacheKey) {
+      const cached = appCache.get(cacheKey);
+      if (cached !== undefined) {
+        return res.json(cached);
+      }
+    }
+
+    let whereSql = ' WHERE 1=1';
     const params = [];
 
     if (type) {
       params.push(type);
-      sql += ` AND type = $${params.length}`;
+      whereSql += ` AND type = $${params.length}`;
     }
     if (role) {
       params.push(role);
-      sql += ` AND role = $${params.length}`;
+      whereSql += ` AND role = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      sql += ` AND status = $${params.length}`;
-    } else {
-      const authHeader = req.headers.authorization;
-      const hasAuth = authHeader && authHeader.startsWith('Bearer ');
-      if (!hasAuth) {
-        // Unauthenticated public calls only see approved testimonials
-        sql += ` AND (status = 'approved' OR status IS NULL)`;
-      }
+      whereSql += ` AND status = $${params.length}`;
+    } else if (!hasAuth) {
+      // Unauthenticated public calls only see approved testimonials
+      whereSql += ` AND (status = 'approved' OR status IS NULL)`;
     }
 
-    sql += ' ORDER BY id DESC';
-    const result = await query(sql, params);
-    res.json(result.rows);
+    let payload;
+    if (pagination.enabled) {
+      const [result, countRes] = await Promise.all([
+        query(`SELECT * FROM testimonials${whereSql} ORDER BY id DESC LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, pagination.limit, pagination.offset]),
+        query(`SELECT COUNT(*)::int AS total FROM testimonials${whereSql}`, params)
+      ]);
+      payload = buildPaginatedResponse(result.rows, countRes.rows[0]?.total ?? result.rows.length, pagination);
+    } else {
+      const result = await query(`SELECT * FROM testimonials${whereSql} ORDER BY id DESC`, params);
+      payload = result.rows;
+    }
+
+    if (cacheKey) {
+      appCache.set(cacheKey, payload, 120_000);
+    }
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -76,6 +101,7 @@ router.post('/public', async (req, res, next) => {
         'approved' // Auto-approved for immediate display, admin can moderate in dashboard
       ]
     );
+    appCache.invalidatePrefix('testimonials:');
     res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
@@ -116,6 +142,7 @@ router.post('/', requirePermission('write:testimonials'), async (req, res, next)
         status || 'approved'
       ]
     );
+    appCache.invalidatePrefix('testimonials:');
     res.status(201).json(result.rows[0]);
   } catch (error) {
     next(error);
@@ -173,6 +200,7 @@ router.put('/:id', requirePermission('write:testimonials'), async (req, res, nex
         id
       ]
     );
+    appCache.invalidatePrefix('testimonials:');
     res.json(result.rows[0]);
   } catch (error) {
     next(error);
@@ -187,6 +215,7 @@ router.delete('/:id', requirePermission('write:testimonials'), async (req, res, 
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Testimonial not found' });
     }
+    appCache.invalidatePrefix('testimonials:');
     res.json({ message: 'Testimonial deleted successfully', testimonial: result.rows[0] });
   } catch (error) {
     next(error);

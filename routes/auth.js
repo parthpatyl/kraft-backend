@@ -100,7 +100,7 @@ router.post('/admin-setup', authLimiter, async (req, res, next) => {
       return res.status(409).json({ error: 'A user with this email already exists.' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, 12);
     const createdRes = await query(
       `INSERT INTO users (name, email, password_hash, role, is_active, status, auth_provider, last_active_at)
        VALUES ($1, $2, $3, 'admin', TRUE, 'active', 'password', NOW())
@@ -532,7 +532,7 @@ router.post('/register', authLimiter, async (req, res, next) => {
     const cleanRole = SELF_REGISTER_ROLES.includes(requestedRole) ? requestedRole : 'sales';
     const cleanName = String(name).trim();
     const normalizedEmail = String(email).trim().toLowerCase();
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await bcrypt.hash(password, 12);
 
     const existingRes = await query('SELECT id, status FROM users WHERE LOWER(email) = LOWER($1)', [normalizedEmail]);
     let userId;
@@ -764,7 +764,7 @@ router.post('/reset-password', authLimiter, async (req, res, next) => {
       return res.status(403).json({ error: 'Your account has been suspended. Please contact an administrator.' });
     }
 
-    const newHash = await bcrypt.hash(newPassword, 10);
+    const newHash = await bcrypt.hash(newPassword, 12);
     await query(
       `UPDATE users
        SET password_hash = $1,
@@ -878,7 +878,7 @@ router.post('/invite/accept', authLimiter, async (req, res, next) => {
       if (!pwdCheck.isValid) {
         return res.status(400).json({ error: pwdCheck.error });
       }
-      const passwordHash = await bcrypt.hash(password, 10);
+      const passwordHash = await bcrypt.hash(password, 12);
       await query(
         `UPDATE users
          SET name = $1,
@@ -1187,7 +1187,7 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
       }
     }
 
-    const newHash = await bcrypt.hash(newPassword, 10);
+    const newHash = await bcrypt.hash(newPassword, 12);
     await query(
       `UPDATE users
        SET password_hash = $1,

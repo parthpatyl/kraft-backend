@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import dotenv from 'dotenv';
 import path from 'path';
@@ -18,6 +19,7 @@ const getPgErrorMessage = (err) => {
 
 import requireAuth from './middleware/requireAuth.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
+import { requestObservability } from './middleware/observability.js';
 import packagesRouter from './routes/packages.js';
 import clientsRouter from './routes/clients.js';
 import bookingsRouter from './routes/bookings.js';
@@ -78,6 +80,14 @@ const app = express();
 
 // Trust reverse proxies (Render, Cloudflare, Vercel) for accurate client IP identification
 app.set('trust proxy', 1);
+
+// HTTP Compression (Brotli on Node 18+ / Gzip fallback)
+app.use(compression({ threshold: 1024 }));
+
+// Request correlation ID, rolling P95 latency tracking, and global request timeout
+app.use(requestObservability({
+  timeoutMs: parseInt(process.env.API_REQUEST_TIMEOUT_MS, 10) || 30_000,
+}));
 
 // HTTP Security Headers
 app.use((req, res, next) => {

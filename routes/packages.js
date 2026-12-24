@@ -5,6 +5,8 @@ import jwt from 'jsonwebtoken';
 import { requirePermission } from '../middleware/requireRole.js';
 import { roleHas } from '../middleware/permissions.js';
 import { notifyAll } from '../middleware/notify.js';
+import { appCache } from '../src/utils/cache.js';
+import { parsePagination, buildPaginatedResponse } from '../src/utils/pagination.js';
 
 const router = Router();
 
@@ -125,14 +127,19 @@ router.get('/', async (req, res, next) => {
     const isAdmin = !!user;
     const canViewFinancials = user ? roleHas(user.role, 'read:financials') : false;
     const { category, region, published } = req.query;
+    const pagination = parsePagination(req.query);
+    const cacheKey = !isAdmin
+      ? `packages:public:${category || ''}:${region || ''}:${pagination.enabled ? `${pagination.page}:${pagination.limit}` : 'all'}`
+      : null;
 
-    let sql = `
-      SELECT p.*, COALESCE(
-        (SELECT json_agg(category_id) FROM package_speciality_categories WHERE package_id = p.id),
-        '[]'::json
-      ) AS category_ids 
-      FROM packages p
-    `;
+    if (cacheKey) {
+      const cached = appCache.get(cacheKey);
+      if (cached !== undefined) {
+        return res.json(cached);
+      }
+    }
+
+    let whereClause = '';
     const params = [];
     const conditions = [];
 
@@ -154,24 +161,52 @@ router.get('/', async (req, res, next) => {
     }
 
     if (conditions.length > 0) {
-      sql += ' WHERE ' + conditions.join(' AND ');
+      whereClause = ' WHERE ' + conditions.join(' AND ');
     }
-    sql += ' ORDER BY p.created_at DESC';
 
-    const [pkgResult, settingsResult] = await Promise.all([
-      query(sql, params),
-      query("SELECT value FROM settings WHERE key = 'agency_settings'")
-    ]);
+    let sql = `
+      SELECT p.*, COALESCE(
+        (SELECT json_agg(category_id) FROM package_speciality_categories WHERE package_id = p.id),
+        '[]'::json
+      ) AS category_ids 
+      FROM packages p${whereClause} ORDER BY p.created_at DESC
+    `;
+
+    let pkgResult, settingsResult, countResult;
+    if (pagination.enabled) {
+      const dataParams = [...params, pagination.limit, pagination.offset];
+      sql += ` LIMIT $${params.length + 1} OFFSET $${params.length + 2}`;
+      [pkgResult, settingsResult, countResult] = await Promise.all([
+        query(sql, dataParams),
+        query("SELECT value FROM settings WHERE key = 'agency_settings'"),
+        query(`SELECT COUNT(*)::int AS total FROM packages p${whereClause}`, params)
+      ]);
+    } else {
+      [pkgResult, settingsResult] = await Promise.all([
+        query(sql, params),
+        query("SELECT value FROM settings WHERE key = 'agency_settings'")
+      ]);
+    }
+
     const inrToUsdRate = settingsResult.rows[0]?.value?.inrToUsdRate || 0;
     const eurToInrRate = settingsResult.rows[0]?.value?.eurToInrRate || 0;
-    res.json(pkgResult.rows.map((row) =>
+    const mapped = pkgResult.rows.map((row) =>
       mapPackageToFrontend(row, {
         admin: isAdmin,
         financials: canViewFinancials,
         inrToUsdRate,
         eurToInrRate
       })
-    ));
+    );
+
+    const payload = pagination.enabled
+      ? buildPaginatedResponse(mapped, countResult.rows[0]?.total ?? mapped.length, pagination)
+      : mapped;
+
+    if (cacheKey) {
+      appCache.set(cacheKey, payload, 60_000);
+    }
+    res.json(payload);
   } catch (error) {
     next(error);
   }
@@ -309,15 +344,16 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       nights != null ? Number(nights) : null
     ]);
 
-    // Sync categories
-    if (Array.isArray(categoryIds)) {
-      for (const catId of categoryIds) {
-        await query(
-          'INSERT INTO package_speciality_categories (package_id, category_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [id, catId]
-        );
-      }
+    // Sync categories in a single batch query (avoids N+1)
+    if (Array.isArray(categoryIds) && categoryIds.length > 0) {
+      await query(
+        `INSERT INTO package_speciality_categories (package_id, category_id)
+         SELECT $1, unnest($2::text[])
+         ON CONFLICT DO NOTHING`,
+        [id, categoryIds]
+      );
     }
+    appCache.invalidatePrefix('packages:');
 
     const packageRow = result.rows[0];
     packageRow.category_ids = categoryIds || [];
@@ -412,15 +448,17 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       );
 
       const adminUsers = await query("SELECT id, email, name FROM users WHERE role = 'admin'");
-      for (const admin of adminUsers.rows) {
-        await notifyAll({
-          userId: admin.id,
-          userEmail: admin.email,
-          message: `Operations user requested pricing change on package ${id}. Review in Approvals panel.`,
-          subject: `Approval Needed — Package ${id} Pricing Change`,
-          link: 'tab:approvals?status=pending'
-        });
-      }
+      await Promise.allSettled(
+        adminUsers.rows.map((admin) =>
+          notifyAll({
+            userId: admin.id,
+            userEmail: admin.email,
+            message: `Operations user requested pricing change on package ${id}. Review in Approvals panel.`,
+            subject: `Approval Needed — Package ${id} Pricing Change`,
+            link: 'tab:approvals?status=pending'
+          })
+        )
+      );
 
       return res.status(202).json({
         approvalPending: true,
@@ -504,16 +542,19 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       id
     ]);
 
-    // Sync categories
+    // Sync categories in a single batch query (avoids N+1)
     if (Array.isArray(categoryIds)) {
       await query('DELETE FROM package_speciality_categories WHERE package_id = $1', [id]);
-      for (const catId of categoryIds) {
+      if (categoryIds.length > 0) {
         await query(
-          'INSERT INTO package_speciality_categories (package_id, category_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
-          [id, catId]
+          `INSERT INTO package_speciality_categories (package_id, category_id)
+           SELECT $1, unnest($2::text[])
+           ON CONFLICT DO NOTHING`,
+          [id, categoryIds]
         );
       }
     }
+    appCache.invalidatePrefix('packages:');
 
     const packageRow = result.rows[0];
     packageRow.category_ids = categoryIds !== undefined ? categoryIds : (
@@ -546,6 +587,7 @@ router.patch('/:id/visibility', requirePermission('write:packages'), async (req,
 
     const inrToUsdRate = settingsRes.rows[0]?.value?.inrToUsdRate || 0;
     const eurToInrRate = settingsRes.rows[0]?.value?.eurToInrRate || 0;
+    appCache.invalidatePrefix('packages:');
     res.json(mapPackageToFrontend(result.rows[0], { admin: true, financials: true, inrToUsdRate, eurToInrRate }));
   } catch (error) {
     next(error);
@@ -565,6 +607,7 @@ router.delete('/:id', requirePermission('delete:packages'), async (req, res, nex
       return res.status(404).json({ error: 'Package not found' });
     }
     const inrToUsdRate = settingsRes.rows[0]?.value?.inrToUsdRate || 0;
+    appCache.invalidatePrefix('packages:');
     res.json({ message: 'Package deleted successfully', package: mapPackageToFrontend(result.rows[0], { admin: true, financials: true, inrToUsdRate }) });
   } catch (error) {
     next(error);

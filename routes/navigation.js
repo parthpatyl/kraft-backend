@@ -2,12 +2,17 @@ import { Router } from 'express';
 import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
 import { DEFAULT_NAVIGATION_MENU } from '../data/defaultNavigation.js';
+import { appCache } from '../src/utils/cache.js';
 
 const router = Router();
 
 // GET /api/navigation - Public endpoint for customer site & admin
 router.get('/', async (req, res, next) => {
   try {
+    const cached = appCache.get('navigation:menu');
+    if (cached !== undefined) {
+      return res.json(cached);
+    }
     const [result, depRes] = await Promise.all([
       query("SELECT value FROM settings WHERE key = 'navigation_menu'"),
       Promise.resolve(query(
@@ -58,6 +63,7 @@ router.get('/', async (req, res, next) => {
       );
     }
 
+    appCache.set('navigation:menu', menu, 120_000);
     res.json(menu);
   } catch (error) {
     next(error);
@@ -91,6 +97,7 @@ router.put('/', requirePermission('write:settings'), async (req, res, next) => {
       [JSON.stringify(newMenu)]
     );
 
+    appCache.invalidatePrefix('navigation:');
     res.json(result.rows[0].value);
   } catch (error) {
     next(error);
@@ -108,6 +115,7 @@ router.post('/reset', requirePermission('write:settings'), async (req, res, next
       [JSON.stringify(DEFAULT_NAVIGATION_MENU)]
     );
 
+    appCache.invalidatePrefix('navigation:');
     res.json(result.rows[0].value);
   } catch (error) {
     next(error);

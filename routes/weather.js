@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { query } from '../db/index.js';
 import requireAuth from '../middleware/requireAuth.js';
+import { getBreaker } from '../src/utils/circuitBreaker.js';
 
 const router = Router();
 
@@ -106,7 +107,7 @@ router.post('/refresh', requireAuth, async (req, res, next) => {
       try {
         const lastYear = new Date().getFullYear() - 1;
         const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${coords.lat}&longitude=${coords.lon}&start_date=${lastYear}-01-01&end_date=${lastYear}-12-31&daily=temperature_2m_max,temperature_2m_min,precipitation_sum&timezone=auto`;
-        const response = await fetch(url);
+        const response = await getBreaker('open-meteo', { timeoutMs: 8_000 }).exec(() => fetch(url));
 
         if (!response.ok) {
           destinations[country] = { city: coords.city, months: null, error: 'API unavailable' };

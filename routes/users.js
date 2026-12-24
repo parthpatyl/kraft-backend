@@ -77,7 +77,7 @@ router.post('/', requirePermission('manage:users'), async (req, res, next) => {
       if (!pwdCheck.isValid) {
         return res.status(400).json({ error: pwdCheck.error });
       }
-      const password_hash = await bcrypt.hash(password, 10);
+      const password_hash = await bcrypt.hash(password, 12);
       const result = await query(
         `INSERT INTO users (name, email, password_hash, role, avatar_url, is_active, status, auth_provider)
          VALUES ($1, $2, $3, $4, $5, TRUE, 'active', 'password')
@@ -340,7 +340,7 @@ router.post('/:id(\\d+)/reset-password', requirePermission('manage:users'), asyn
     const currentRes = await query('SELECT id FROM users WHERE id = $1', [id]);
     if (currentRes.rows.length === 0) return res.status(404).json({ error: 'User not found' });
 
-    const password_hash = await bcrypt.hash(password, 10);
+    const password_hash = await bcrypt.hash(password, 12);
     await query(
       `UPDATE users
        SET password_hash = $1,

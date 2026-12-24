@@ -4,6 +4,7 @@ import { requirePermission } from '../middleware/requireRole.js';
 import { roleHas } from '../middleware/permissions.js';
 import jwt from 'jsonwebtoken';
 import { validateEmail, validatePhone, validatePercentage, validateNumber } from '../src/utils/validation.js';
+import { appCache } from '../src/utils/cache.js';
 
 const router = Router();
 
@@ -26,6 +27,12 @@ router.get('/', async (req, res, next) => {
     const user = tryDecodeUser(req);
     if (user && !roleHas(user.role, 'read:settings')) {
       return res.status(403).json({ error: 'Insufficient permissions' });
+    }
+    if (!user) {
+      const cached = appCache.get('settings:public');
+      if (cached !== undefined) {
+        return res.json(cached);
+      }
     }
 
     const [settingsRes, weatherRes] = await Promise.all([
@@ -143,6 +150,9 @@ router.get('/', async (req, res, next) => {
       delete merged.smtp;
     }
 
+    if (!user) {
+      appCache.set('settings:public', merged, 120_000);
+    }
     res.json(merged);
   } catch (error) {
     next(error);
@@ -215,6 +225,8 @@ router.put('/', requirePermission('write:settings'), async (req, res, next) => {
       [JSON.stringify(newValue)]
     );
 
+    appCache.invalidatePrefix('settings:');
+    appCache.invalidatePrefix('packages:');
     res.json(result.rows[0].value);
   } catch (error) {
     next(error);

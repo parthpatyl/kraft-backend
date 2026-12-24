@@ -45,7 +45,15 @@ function parseRedisConfig() {
   };
 }
 
+const isRedisConfigured = () => {
+  if (process.env.REDIS_ENABLED === 'false') return false;
+  const rawUrl = process.env.REDIS_URL?.trim();
+  const rawHost = process.env.REDIS_HOST?.trim();
+  return Boolean(rawUrl || rawHost);
+};
+
 const { url: redisUrl, opts: redisQueueOpts } = parseRedisConfig();
+const redisEnabled = isRedisConfigured();
 
 const defaultJobOptions = {
   attempts: parseInt(process.env.MAX_RETRIES, 10) || 3,
@@ -57,60 +65,64 @@ const defaultJobOptions = {
   removeOnFail: 50,
 };
 
-const emailQueue = redisUrl
-  ? new Bull('kraft-email-queue', redisUrl, {
-      ...redisQueueOpts,
-      defaultJobOptions,
-    })
-  : new Bull('kraft-email-queue', {
-      ...redisQueueOpts,
-      defaultJobOptions,
+const emailQueue = !redisEnabled
+  ? null
+  : redisUrl
+    ? new Bull('kraft-email-queue', redisUrl, {
+        ...redisQueueOpts,
+        defaultJobOptions,
+      })
+    : new Bull('kraft-email-queue', {
+        ...redisQueueOpts,
+        defaultJobOptions,
+      });
+
+if (emailQueue) {
+  emailQueue.on('completed', (job) => {
+    logger.info('Email Job Completed', {
+      jobId: job.id,
+      type: job.data.type,
+      to: job.data.to,
+      enquiryId: job.data.enquiryId,
     });
-
-emailQueue.on('completed', (job) => {
-  logger.info('Email Job Completed', {
-    jobId: job.id,
-    type: job.data.type,
-    to: job.data.to,
-    enquiryId: job.data.enquiryId,
   });
-});
 
-emailQueue.on('failed', (job, err) => {
-  logger.error('Email Job Failed', {
-    jobId: job.id,
-    type: job.data.type,
-    to: job.data.to,
-    enquiryId: job.data.enquiryId,
-    attempts: job.attemptsMade,
-    maxAttempts: job.opts.attempts,
-    error: err.message,
+  emailQueue.on('failed', (job, err) => {
+    logger.error('Email Job Failed', {
+      jobId: job.id,
+      type: job.data.type,
+      to: job.data.to,
+      enquiryId: job.data.enquiryId,
+      attempts: job.attemptsMade,
+      maxAttempts: job.opts.attempts,
+      error: err.message,
+    });
   });
-});
 
-emailQueue.on('stalled', (job) => {
-  logger.warn('Email Job Stalled', {
-    jobId: job.id,
-    type: job.data.type,
-    enquiryId: job.data.enquiryId,
+  emailQueue.on('stalled', (job) => {
+    logger.warn('Email Job Stalled', {
+      jobId: job.id,
+      type: job.data.type,
+      enquiryId: job.data.enquiryId,
+    });
   });
-});
 
-emailQueue.on('error', (err) => {
-  logger.error('Bull Queue Error', { error: err.message });
-});
+  emailQueue.on('error', (err) => {
+    logger.error('Bull Queue Error', { error: err.message });
+  });
 
-emailQueue.process('customer-confirmation', async (job) => {
-  const { to, subject, html, replyTo, priority } = job.data;
-  logger.info('Processing customer-confirmation job', { jobId: job.id, enquiryId: job.data.enquiryId });
-  await sendEmail({ to, subject, html, replyTo, priority });
-});
+  emailQueue.process('customer-confirmation', async (job) => {
+    const { to, subject, html, replyTo, priority } = job.data;
+    logger.info('Processing customer-confirmation job', { jobId: job.id, enquiryId: job.data.enquiryId });
+    await sendEmail({ to, subject, html, replyTo, priority });
+  });
 
-emailQueue.process('admin-notification', async (job) => {
-  const { to, subject, html, replyTo, priority } = job.data;
-  logger.info('Processing admin-notification job', { jobId: job.id, enquiryId: job.data.enquiryId });
-  await sendEmail({ to, subject, html, replyTo, priority });
-});
+  emailQueue.process('admin-notification', async (job) => {
+    const { to, subject, html, replyTo, priority } = job.data;
+    logger.info('Processing admin-notification job', { jobId: job.id, enquiryId: job.data.enquiryId });
+    await sendEmail({ to, subject, html, replyTo, priority });
+  });
+}
 
 export async function processEnquiryEmails(enquiry) {
   const customerSubject = `Thank you for your travel enquiry #${enquiry.id} - Kraft Your Trip`;
@@ -128,6 +140,16 @@ export async function processEnquiryEmails(enquiry) {
     adminUrl: emailConfig.adminUrl,
     year: new Date().getFullYear(),
   });
+
+  if (!emailQueue) {
+    await sendEmail({
+      to: enquiry.email,
+      subject: customerSubject,
+      html: customerHtml,
+      text: `Dear ${enquiry.name},\n\nThank you for your travel enquiry (#${enquiry.id}) for ${enquiry.destination}. Our specialist will reach out within 24 hours.\n\nWarm regards,\nThe Kraft Your Trip Concierge Team`,
+    });
+    return;
+  }
 
   try {
     await withTimeout(
@@ -174,6 +196,15 @@ export async function processEnquiryEmails(enquiry) {
 }
 
 export async function getQueueStats() {
+  if (!emailQueue) {
+    return {
+      completed: 0,
+      failed: 0,
+      pending: 0,
+      active: 0,
+      redis: 'not_configured',
+    };
+  }
   try {
     const [completed, failed, pending, active] = await Promise.all([
       withTimeout(emailQueue.getCompletedCount(), REDIS_TIMEOUT_MS, 'Redis: getCompletedCount'),
@@ -196,7 +227,9 @@ export async function getQueueStats() {
 }
 
 export async function closeQueue() {
-  await emailQueue.close();
+  if (emailQueue) {
+    await emailQueue.close();
+  }
 }
 
 export { emailQueue };

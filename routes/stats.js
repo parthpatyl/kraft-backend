@@ -1,12 +1,17 @@
 import { Router } from 'express';
 import { query } from '../db/index.js';
 import { requirePermission } from '../middleware/requireRole.js';
+import { appCache } from '../src/utils/cache.js';
 
 const router = Router();
 
 // GET /api/stats (Public)
 router.get('/', async (req, res, next) => {
   try {
+    const cached = appCache.get('stats:public');
+    if (cached !== undefined) {
+      return res.json(cached);
+    }
     const result = await query("SELECT value FROM settings WHERE key = 'agency_stats'");
     
     const defaults = {
@@ -27,6 +32,7 @@ router.get('/', async (req, res, next) => {
       destinations: parseInt(String(rawVal.destinations).replace(/\D/g, ''), 10) || defaults.destinations
     };
     
+    appCache.set('stats:public', stats, 120_000);
     res.json(stats);
   } catch (error) {
     next(error);
@@ -66,10 +72,24 @@ router.put('/', requirePermission('write:testimonials'), async (req, res, next) 
       [JSON.stringify(value)]
     );
 
+    appCache.invalidatePrefix('stats:');
     res.json(result.rows[0].value);
   } catch (error) {
     next(error);
   }
+});
+
+// GET /api/stats/metrics (Protected observability: P50/P95/P99 latency, cache & circuit breakers)
+router.get('/metrics', requirePermission('read:reports'), async (req, res) => {
+  const { getLatencyMetrics } = await import('../middleware/observability.js');
+  const { getAllBreakerSnapshots } = await import('../src/utils/circuitBreaker.js');
+  res.json({
+    uptimeSeconds: Math.round(process.uptime()),
+    memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+    latency: getLatencyMetrics(),
+    cache: appCache.stats(),
+    circuitBreakers: getAllBreakerSnapshots(),
+  });
 });
 
 export default router;

@@ -26,11 +26,16 @@ export const formatPgError = (err) => {
 
 const buildPoolConfig = () => {
   const dbUrl = cleanEnv(process.env.DATABASE_URL);
+  const poolTimeouts = {
+    connectionTimeoutMillis: parseInt(process.env.DB_CONNECT_TIMEOUT_MS, 10) || 10000,
+    statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT_MS, 10) || 15000,
+  };
   if (dbUrl) {
     const isLocal = dbUrl.includes('localhost') || dbUrl.includes('127.0.0.1');
     return {
       connectionString: dbUrl,
-      ssl: isLocal ? false : { rejectUnauthorized: false }
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      ...poolTimeouts,
     };
   }
 
@@ -43,13 +48,15 @@ const buildPoolConfig = () => {
       database: cleanEnv(process.env.DB_NAME) || 'kraft_your_trip',
       user: cleanEnv(process.env.DB_USER) || 'postgres',
       password: process.env.DB_PASSWORD ? cleanEnv(String(process.env.DB_PASSWORD)) : undefined,
-      ssl: isLocal ? false : { rejectUnauthorized: false }
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      ...poolTimeouts,
     };
   }
 
   return {
     connectionString: 'postgres://postgres@localhost:5432/kraft_your_trip',
-    ssl: false
+    ssl: false,
+    ...poolTimeouts,
   };
 };
 
@@ -61,7 +68,11 @@ const createPool = () => {
   if (useNeonWs && dbUrl) {
     neonConfig.webSocketConstructor = ws;
     console.log('[DB] Using @neondatabase/serverless WebSocket Pool (port 443)');
-    return new NeonPool({ connectionString: dbUrl });
+    return new NeonPool({
+      connectionString: dbUrl,
+      connectionTimeoutMillis: parseInt(process.env.DB_CONNECT_TIMEOUT_MS, 10) || 10000,
+      statement_timeout: parseInt(process.env.DB_STATEMENT_TIMEOUT_MS, 10) || 15000,
+    });
   }
 
   return new PgPool(buildPoolConfig());

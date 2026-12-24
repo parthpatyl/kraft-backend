@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import emailConfig from '../config/email.config.js';
 import logger from '../utils/logger.js';
+import { getBreaker } from '../utils/circuitBreaker.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -145,15 +146,17 @@ async function sendViaBrevo({ to, subject, html, text, replyTo }) {
     ...(replyTo ? { replyTo: { email: replyTo } } : {}),
   };
 
-  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-    method: 'POST',
-    headers: {
-      'accept': 'application/json',
-      'content-type': 'application/json',
-      'api-key': emailConfig.brevoApiKey,
-    },
-    body: JSON.stringify(payload),
-  });
+  const res = await getBreaker('brevo-api', { timeoutMs: 10_000 }).exec(() =>
+    fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'accept': 'application/json',
+        'content-type': 'application/json',
+        'api-key': emailConfig.brevoApiKey,
+      },
+      body: JSON.stringify(payload),
+    })
+  );
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -177,14 +180,16 @@ async function sendViaResend({ to, subject, html, text, replyTo }) {
     ...(replyTo ? { reply_to: replyTo } : {}),
   };
 
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'authorization': `Bearer ${emailConfig.resendApiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  const res = await getBreaker('resend-api', { timeoutMs: 10_000 }).exec(() =>
+    fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'authorization': `Bearer ${emailConfig.resendApiKey}`,
+      },
+      body: JSON.stringify(payload),
+    })
+  );
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
