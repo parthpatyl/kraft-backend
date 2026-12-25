@@ -815,12 +815,12 @@ export const migrationsReady = (async () => {
       SET slots_booked = COALESCE((
         SELECT SUM(COALESCE(b.guests, 1))
         FROM bookings b
-        WHERE b.package_id = p.id AND b.status = 'Confirmed'
+        WHERE b.package_id = p.id AND b.status IN ('Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed')
       ), 0)
       WHERE p.slots_booked IS DISTINCT FROM COALESCE((
         SELECT SUM(COALESCE(b.guests, 1))
         FROM bookings b
-        WHERE b.package_id = p.id AND b.status = 'Confirmed'
+        WHERE b.package_id = p.id AND b.status IN ('Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed')
       ), 0)
     `);
     await pool.query(`
@@ -828,12 +828,12 @@ export const migrationsReady = (async () => {
       SET slots_booked = COALESCE((
         SELECT SUM(COALESCE(b.guests, 1))
         FROM bookings b
-        WHERE b.departure_id = d.id AND b.status = 'Confirmed'
+        WHERE b.departure_id = d.id AND b.status IN ('Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed')
       ), 0)
       WHERE d.slots_booked IS DISTINCT FROM COALESCE((
         SELECT SUM(COALESCE(b.guests, 1))
         FROM bookings b
-        WHERE b.departure_id = d.id AND b.status = 'Confirmed'
+        WHERE b.departure_id = d.id AND b.status IN ('Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed')
       ), 0)
     `);
   });

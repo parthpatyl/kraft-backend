@@ -45,7 +45,8 @@ function maskName(name) {
   }).join(' ');
 }
 
-const VALID_STATUSES = ['logged', 'contacted', 'reviewing', 'proposing', 'finalized', 'converted'];
+const VALID_STATUSES = ['logged', 'contacted', 'reviewing', 'proposing', 'follow_up', 'finalized', 'converted', 'lost'];
+const SLOT_CONSUMING_STATUSES = new Set(['Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed']);
 
 export async function submitEnquiry(req, res) {
   try {
@@ -372,7 +373,7 @@ export async function convertToBooking(req, res) {
       if (existingRes.rows.length > 0) {
         const existing = existingRes.rows[0];
         const guestCount = existing.guests || 1;
-        if (existing.status !== 'Confirmed' && targetStatus === 'Confirmed') {
+        if (!SLOT_CONSUMING_STATUSES.has(existing.status) && SLOT_CONSUMING_STATUSES.has(targetStatus)) {
           if (existing.package_id) {
             const slotRes = await query(
               'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
@@ -502,7 +503,7 @@ export async function convertToBooking(req, res) {
       const pkgMatchRes = await query('SELECT id FROM packages WHERE LOWER(name) = LOWER($1) LIMIT 1', [enq.destination.trim()]);
       matchedPkgId = pkgMatchRes.rows[0]?.id || null;
     }
-    if (matchedPkgId && targetStatus === 'Confirmed') {
+    if (matchedPkgId && SLOT_CONSUMING_STATUSES.has(targetStatus)) {
       const slotRes = await query(
         'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
         [guests, matchedPkgId]

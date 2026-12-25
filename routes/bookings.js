@@ -103,6 +103,8 @@ function formatDateToString(dateStr) {
   });
 }
 
+const SLOT_CONSUMING_STATUSES = new Set(['Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed']);
+
 // GET all bookings
 router.get('/', requirePermission('read:bookings'), async (req, res, next) => {
   try {
@@ -344,9 +346,9 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     await dbClient.query('BEGIN');
     began = true;
 
-    // Atomic slot increment — consume guestCount slots ONLY when booking is Confirmed
+    // Atomic slot increment — consume guestCount slots ONLY for confirmed/active booking statuses
     const effectiveBookingStatus = status || 'Pending';
-    if (packageId && effectiveBookingStatus === 'Confirmed') {
+    if (packageId && SLOT_CONSUMING_STATUSES.has(effectiveBookingStatus)) {
       const slotRes = await dbClient.query(
         'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
         [guestCount, packageId]
@@ -357,7 +359,7 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
         return res.status(400).json({ error: `Not enough booking slots remaining for ${packageName}. Requested ${guestCount}, available slots insufficient.` });
       }
     }
-    if (departureId && effectiveBookingStatus === 'Confirmed') {
+    if (departureId && SLOT_CONSUMING_STATUSES.has(effectiveBookingStatus)) {
       const depSlotRes = await dbClient.query(
         'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
         [guestCount, departureId]
@@ -584,10 +586,10 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
       ? inputDepartureId
       : (inputDepartureIdSnake !== undefined ? inputDepartureIdSnake : current.departure_id);
 
-    // Handle package changes & slot delta — only Confirmed bookings consume slots
-    const wasConfirmed = current.status === 'Confirmed';
+    // Handle package changes & slot delta — only confirmed/active booking statuses consume slots
+    const wasConfirmed = SLOT_CONSUMING_STATUSES.has(current.status);
     const nextStatus = status !== undefined ? status : current.status;
-    const isNowConfirmed = nextStatus === 'Confirmed';
+    const isNowConfirmed = SLOT_CONSUMING_STATUSES.has(nextStatus);
 
     if (packageName !== undefined && packageName !== current.package_name) {
       const newPkgRes = await dbClient.query('SELECT id, slots_booked, slots_total FROM packages WHERE name = $1', [packageName]);
@@ -933,8 +935,8 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
     await dbClient.query('BEGIN');
     began = true;
 
-    // Decrement slots_booked by guest count ONLY if the deleted booking was Confirmed
-    if (booking.status === 'Confirmed') {
+    // Decrement slots_booked by guest count ONLY if the deleted booking held slots
+    if (SLOT_CONSUMING_STATUSES.has(booking.status)) {
       if (booking.package_id) {
         await dbClient.query(
           'UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',

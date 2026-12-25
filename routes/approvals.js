@@ -205,7 +205,8 @@ router.post('/:id/approve', requirePermission('review:approvals'), async (req, r
 
         const guestCount = snap.guests || 1;
         const snapStatus = snap.status || 'Pending';
-        if (snap.packageId && snapStatus === 'Confirmed') {
+        const isConfirmedSnap = ['Confirmed', 'Deposit Paid', 'In Progress', 'Paid', 'Completed'].includes(snapStatus);
+        if (snap.packageId && isConfirmedSnap) {
           const slotRes = await dbClient.query(
             'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
             [guestCount, snap.packageId]
@@ -217,7 +218,7 @@ router.post('/:id/approve', requirePermission('review:approvals'), async (req, r
           }
         }
 
-        if (!errorMsg && snap.departureId && snapStatus === 'Confirmed') {
+        if (!errorMsg && snap.departureId && isConfirmedSnap) {
           const depSlotRes = await dbClient.query(
             'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING id',
             [guestCount, snap.departureId]
