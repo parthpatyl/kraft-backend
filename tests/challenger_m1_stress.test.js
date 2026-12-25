@@ -252,6 +252,7 @@ describe('Milestone 1 Challenger Stress Suite', () => {
         departure_id: null,
         amount: 20000,
         departure_date: '2026-10-10',
+        status: 'Confirmed',
         guests: 1
       };
 
@@ -636,7 +637,7 @@ describe('Milestone 1 Challenger Stress Suite', () => {
 
       // Verify slots reclaimed
       expect(mockDbClient.query).toHaveBeenCalledWith(
-        'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2',
+        expect.stringContaining('UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2'),
         [2, 'pkg-swiss']
       );
 

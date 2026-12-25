@@ -344,9 +344,9 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
     await dbClient.query('BEGIN');
     began = true;
 
-    // Atomic slot increment — consume guestCount slots only for active bookings (Pending / Confirmed)
+    // Atomic slot increment — consume guestCount slots ONLY when booking is Confirmed
     const effectiveBookingStatus = status || 'Pending';
-    if (packageId && effectiveBookingStatus !== 'Cancelled') {
+    if (packageId && effectiveBookingStatus === 'Confirmed') {
       const slotRes = await dbClient.query(
         'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
         [guestCount, packageId]
@@ -357,7 +357,7 @@ router.post('/', requirePermission('write:bookings'), async (req, res, next) => 
         return res.status(400).json({ error: `Not enough booking slots remaining for ${packageName}. Requested ${guestCount}, available slots insufficient.` });
       }
     }
-    if (departureId && effectiveBookingStatus !== 'Cancelled') {
+    if (departureId && effectiveBookingStatus === 'Confirmed') {
       const depSlotRes = await dbClient.query(
         'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
         [guestCount, departureId]
@@ -584,8 +584,20 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
       ? inputDepartureId
       : (inputDepartureIdSnake !== undefined ? inputDepartureIdSnake : current.departure_id);
 
-    // Handle package changes & slot delta
-    if (current.status !== 'Cancelled' && status === 'Cancelled') {
+    // Handle package changes & slot delta — only Confirmed bookings consume slots
+    const wasConfirmed = current.status === 'Confirmed';
+    const nextStatus = status !== undefined ? status : current.status;
+    const isNowConfirmed = nextStatus === 'Confirmed';
+
+    if (packageName !== undefined && packageName !== current.package_name) {
+      const newPkgRes = await dbClient.query('SELECT id, slots_booked, slots_total FROM packages WHERE name = $1', [packageName]);
+      if (newPkgRes.rows[0]) {
+        updatedPackageId = newPkgRes.rows[0].id;
+      }
+    }
+
+    if (wasConfirmed && !isNowConfirmed) {
+      // Confirmed -> Pending/Cancelled: release old slots
       if (current.package_id) {
         await dbClient.query(
           'UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
@@ -598,45 +610,51 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
           [oldGuestCount, current.departure_id]
         );
       }
-    } else if (current.status === 'Cancelled' && status !== undefined && status !== 'Cancelled') {
-      if (current.package_id) {
-        await dbClient.query(
-          'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2',
-          [newGuestCount, current.package_id]
+    } else if (!wasConfirmed && isNowConfirmed) {
+      // Pending/Cancelled -> Confirmed: claim new slots
+      if (updatedPackageId) {
+        const slotRes = await dbClient.query(
+          'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+          [newGuestCount, updatedPackageId]
         );
+        if (slotRes && Array.isArray(slotRes.rows) && slotRes.rows.length === 0) {
+          await dbClient.query('ROLLBACK');
+          began = false;
+          return res.status(400).json({ error: `Not enough slots remaining for ${updatedPackageName}. Requested ${newGuestCount}.` });
+        }
       }
-      if (current.departure_id) {
-        await dbClient.query(
-          'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2',
-          [newGuestCount, current.departure_id]
+      if (updatedDepartureId) {
+        const depSlotRes = await dbClient.query(
+          'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+          [newGuestCount, updatedDepartureId]
         );
+        if (depSlotRes && Array.isArray(depSlotRes.rows) && depSlotRes.rows.length === 0) {
+          await dbClient.query('ROLLBACK');
+          began = false;
+          return res.status(400).json({ error: `Not enough departure slots for the selected departure. Requested ${newGuestCount}.` });
+        }
       }
-    } else if (status !== 'Cancelled') {
-      if (packageName !== undefined && packageName !== current.package_name) {
-        const newPkgRes = await dbClient.query('SELECT id, slots_booked, slots_total FROM packages WHERE name = $1', [packageName]);
-        const newPkg = newPkgRes.rows[0];
-        if (newPkg) {
-          // Release old slots
-          if (current.package_id) {
-            await dbClient.query(
-              'UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
-              [oldGuestCount, current.package_id]
-            );
-          }
-          // Claim new slots
+    } else if (wasConfirmed && isNowConfirmed) {
+      // Confirmed -> Confirmed: handle package/departure/guest changes
+      if (updatedPackageId !== current.package_id) {
+        if (current.package_id) {
+          await dbClient.query(
+            'UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
+            [oldGuestCount, current.package_id]
+          );
+        }
+        if (updatedPackageId) {
           const slotRes = await dbClient.query(
             'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
-            [newGuestCount, newPkg.id]
+            [newGuestCount, updatedPackageId]
           );
           if (slotRes.rows.length === 0) {
             await dbClient.query('ROLLBACK');
             began = false;
             return res.status(400).json({ error: `Not enough slots remaining for ${packageName}. Requested ${newGuestCount}.` });
           }
-          updatedPackageId = newPkg.id;
         }
       } else if (newGuestCount !== oldGuestCount) {
-        // Same package but guest count changed — adjust slots by delta
         const delta = newGuestCount - oldGuestCount;
         if (current.package_id) {
           if (delta > 0) {
@@ -658,12 +676,10 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
         }
       }
 
-      // Handle departure slot deltas
       const oldDepartureId = current.departure_id;
       const newDepartureId = updatedDepartureId;
       if (oldDepartureId || newDepartureId) {
         if (oldDepartureId && newDepartureId && String(oldDepartureId) === String(newDepartureId)) {
-          // Same departure, guest count may have changed
           const depDelta = newGuestCount - oldGuestCount;
           if (depDelta !== 0) {
             if (depDelta > 0) {
@@ -684,7 +700,6 @@ router.put('/:id', requirePermission('write:bookings'), async (req, res, next) =
             }
           }
         } else {
-          // Departure changed — release old, claim new
           if (oldDepartureId) {
             await dbClient.query(
               'UPDATE group_departures SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
@@ -918,19 +933,21 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
     await dbClient.query('BEGIN');
     began = true;
 
-    // Decrement slots_booked by guest count
-    if (booking.package_id) {
-      await dbClient.query(
-        'UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
-        [guestCount, booking.package_id]
-      );
-    }
+    // Decrement slots_booked by guest count ONLY if the deleted booking was Confirmed
+    if (booking.status === 'Confirmed') {
+      if (booking.package_id) {
+        await dbClient.query(
+          'UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
+          [guestCount, booking.package_id]
+        );
+      }
 
-    if (booking.departure_id) {
-      await dbClient.query(
-        'UPDATE group_departures SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
-        [guestCount, booking.departure_id]
-      );
+      if (booking.departure_id) {
+        await dbClient.query(
+          'UPDATE group_departures SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2',
+          [guestCount, booking.departure_id]
+        );
+      }
     }
 
     await dbClient.query('DELETE FROM bookings WHERE id = $1', [id]);

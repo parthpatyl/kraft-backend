@@ -366,11 +366,37 @@ export async function convertToBooking(req, res) {
     const { id } = req.params;
     const { status: targetStatus = 'Confirmed' } = req.body || {};
 
-    // 1. If this was already a BK-* booking record created via customer inquiry, ensure booking status is Confirmed
+    // 1. If this was already a BK-* booking record created via customer inquiry, confirm it and claim slots if transitioning to Confirmed
     if (id.startsWith('BK-')) {
-      const bRes = await query('UPDATE bookings SET status = $1 WHERE id = $2 RETURNING *', [targetStatus, id]);
-      await query('UPDATE enquiries SET status = $1 WHERE id = $2', ['converted', id]);
-      if (bRes.rows.length > 0) {
+      const existingRes = await query('SELECT * FROM bookings WHERE id = $1', [id]);
+      if (existingRes.rows.length > 0) {
+        const existing = existingRes.rows[0];
+        const guestCount = existing.guests || 1;
+        if (existing.status !== 'Confirmed' && targetStatus === 'Confirmed') {
+          if (existing.package_id) {
+            const slotRes = await query(
+              'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+              [guestCount, existing.package_id]
+            );
+            if (slotRes.rows.length === 0) {
+              return res.status(400).json({ status: 'error', message: `Not enough booking slots remaining for ${existing.package_name || 'this package'}.` });
+            }
+          }
+          if (existing.departure_id) {
+            const depSlotRes = await query(
+              'UPDATE group_departures SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+              [guestCount, existing.departure_id]
+            );
+            if (depSlotRes.rows.length === 0) {
+              if (existing.package_id) {
+                await query('UPDATE packages SET slots_booked = GREATEST(0, slots_booked - $1) WHERE id = $2', [guestCount, existing.package_id]);
+              }
+              return res.status(400).json({ status: 'error', message: 'Not enough departure slots remaining for the selected departure.' });
+            }
+          }
+        }
+        const bRes = await query('UPDATE bookings SET status = $1 WHERE id = $2 RETURNING *', [targetStatus, id]);
+        await query('UPDATE enquiries SET status = $1 WHERE id = $2', ['converted', id]);
         return res.status(200).json({
           status: 'success',
           message: `Enquiry successfully pushed to active booking (${bRes.rows[0].id})`,
@@ -470,7 +496,22 @@ export async function convertToBooking(req, res) {
       );
     }
 
-    // 4. Generate new booking record
+    // 4. Generate new booking record (and claim slots if package matches & targetStatus === 'Confirmed')
+    let matchedPkgId = null;
+    if (enq.destination) {
+      const pkgMatchRes = await query('SELECT id FROM packages WHERE LOWER(name) = LOWER($1) LIMIT 1', [enq.destination.trim()]);
+      matchedPkgId = pkgMatchRes.rows[0]?.id || null;
+    }
+    if (matchedPkgId && targetStatus === 'Confirmed') {
+      const slotRes = await query(
+        'UPDATE packages SET slots_booked = slots_booked + $1 WHERE id = $2 AND slots_booked + $1 <= slots_total RETURNING slots_booked',
+        [guests, matchedPkgId]
+      );
+      if (slotRes.rows.length === 0) {
+        return res.status(400).json({ status: 'error', message: `Not enough booking slots remaining for ${enq.destination}.` });
+      }
+    }
+
     const newBookingId = `BK-${Date.now().toString(36).toUpperCase()}`;
     const bookingRes = await query(`
       INSERT INTO bookings (id, client_name, client_id, package_name, package_id, departure_id, amount, tax_amount, net_amount, discount_type, discount_value, departure_date, status, agent, guests, group_members, notes, start_date, end_date, progress, lead_source, referral_name, adults, children, child_ages)
@@ -478,7 +519,7 @@ export async function convertToBooking(req, res) {
       RETURNING *
     `, [
       newBookingId, client.name, client.id,
-      enq.destination || 'Custom Luxury Tour', null, null,
+      enq.destination || 'Custom Luxury Tour', matchedPkgId, null,
       0, 0, 0,
       'none', 0,
       enq.travel_date || null, targetStatus, 'Unassigned',

@@ -401,7 +401,7 @@ describe('Group Departures API Routes', () => {
         tax_amount: 3750,
         net_amount: 78750,
         departure_date: '2026-09-15',
-        status: 'Pending',
+        status: 'Confirmed',
         agent: 'Unassigned',
         guests: 2
       };
