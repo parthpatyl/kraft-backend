@@ -54,7 +54,7 @@ const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.resolve(__dirname, '.env') });
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 3000;
 
 // Validate JWT_SECRET security configuration on startup
 let jwtSecret = process.env.JWT_SECRET;
@@ -340,7 +340,7 @@ if (process.env.NODE_ENV !== 'test') {
   }, BACKUP_INTERVAL_MS);
   if (typeof backupTimer.unref === 'function') backupTimer.unref();
 
-  app.listen(PORT, () => {
+  app.listen(PORT, '0.0.0.0', () => {
     logger.info(`Server started on port ${PORT}`);
     console.log(`Server is running on port ${PORT}`);
 

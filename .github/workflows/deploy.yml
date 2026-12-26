@@ -1,0 +1,122 @@
+name: Deploy to GoDaddy Node.js Hosting
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run tests
+        run: npm test
+        env:
+          NODE_ENV: test
+
+      - name: Package deployment archive
+        run: |
+          zip -r deploy.zip . \
+            -x "node_modules/*" \
+            -x ".git/*" \
+            -x ".github/*" \
+            -x ".env" \
+            -x ".env.*" \
+            -x "logs/*" \
+            -x "assets/*" \
+            -x "*.log"
+          ls -lh deploy.zip
+
+      - name: Install GoDaddy CLI
+        uses: godaddy/cli/action@action-v1
+
+      - name: Upload to GoDaddy Preview
+        id: upload
+        env:
+          GDDY_PAT: ${{ secrets.GODADDY_TOKEN }}
+          GODADDY_APP_ID: ${{ secrets.GODADDY_APP_ID }}
+        run: |
+          import_json=$(gddy hosting source upload --app-id "$GODADDY_APP_ID" --file deploy.zip --json)
+          echo "$import_json"
+          import_id=$(echo "$import_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(d.id || '');")
+          if [ -z "$import_id" ]; then
+            echo "Failed to read import ID" >&2
+            exit 1
+          fi
+          echo "import_id=$import_id" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for Preview Upload
+        env:
+          GDDY_PAT: ${{ secrets.GODADDY_TOKEN }}
+          GODADDY_APP_ID: ${{ secrets.GODADDY_APP_ID }}
+          IMPORT_ID: ${{ steps.upload.outputs.import_id }}
+        run: |
+          for i in $(seq 1 60); do
+            status_json=$(gddy hosting source status --app-id "$GODADDY_APP_ID" --import-id "$IMPORT_ID" --json)
+            status=$(echo "$status_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log((d.status || '').toUpperCase());")
+            echo "Upload status ($i/60): $status"
+            if [ "$status" = "COMPLETED" ]; then
+              exit 0
+            fi
+            if [ "$status" = "FAILED" ]; then
+              echo "$status_json" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for upload completion" >&2
+          exit 1
+
+      - name: Publish to GoDaddy Production
+        id: publish
+        env:
+          GDDY_PAT: ${{ secrets.GODADDY_TOKEN }}
+          GODADDY_APP_ID: ${{ secrets.GODADDY_APP_ID }}
+        run: |
+          deploy_json=$(gddy hosting deployment publish --app-id "$GODADDY_APP_ID" --json)
+          echo "$deploy_json"
+          deploy_id=$(echo "$deploy_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(d.deploymentId || d.id || '');")
+          if [ -z "$deploy_id" ]; then
+            echo "Failed to read deployment ID" >&2
+            exit 1
+          fi
+          echo "deployment_id=$deploy_id" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for Production Deployment
+        env:
+          GDDY_PAT: ${{ secrets.GODADDY_TOKEN }}
+          GODADDY_APP_ID: ${{ secrets.GODADDY_APP_ID }}
+          DEPLOYMENT_ID: ${{ steps.publish.outputs.deployment_id }}
+        run: |
+          for i in $(seq 1 60); do
+            deploy_json=$(gddy hosting deployment get --app-id "$GODADDY_APP_ID" --deployment-id "$DEPLOYMENT_ID" --json)
+            status=$(echo "$deploy_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log((d.status || '').toUpperCase());")
+            echo "Deployment status ($i/60): $status"
+            if [ "$status" = "COMPLETED" ]; then
+              exit 0
+            fi
+            if [ "$status" = "FAILED" ]; then
+              echo "$deploy_json" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "Timed out waiting for deployment completion" >&2
+          exit 1
