@@ -31,29 +31,20 @@ jobs:
         env:
           NODE_ENV: test
 
-      - name: Package deployment archive
-        run: |
-          zip -r deploy.zip . \
-            -x "node_modules/*" \
-            -x ".git/*" \
-            -x ".github/*" \
-            -x ".env" \
-            -x ".env.*" \
-            -x "logs/*" \
-            -x "assets/*" \
-            -x "*.log"
-          ls -lh deploy.zip
-
       - name: Install GoDaddy CLI
         uses: godaddy/cli/action@action-v1
 
-      - name: Upload to GoDaddy Preview
+      - name: Pull Latest GitHub Source to GoDaddy Preview
         id: upload
         env:
           GDDY_PAT: ${{ secrets.GODADDY_TOKEN }}
           GODADDY_APP_ID: ${{ secrets.GODADDY_APP_ID }}
         run: |
-          import_json=$(gddy hosting source upload --app-id "$GODADDY_APP_ID" --file deploy.zip --json)
+          import_json=$(gddy hosting source github \
+            --app-id "$GODADDY_APP_ID" \
+            --repo "${{ github.repository }}" \
+            --branch "${{ github.ref_name }}" \
+            --json)
           echo "$import_json"
           import_id=$(echo "$import_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(d.id || '');")
           if [ -z "$import_id" ]; then

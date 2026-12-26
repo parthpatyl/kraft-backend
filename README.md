@@ -25,8 +25,7 @@ npm run dev            # starts nodemon on server.js (default port 3000)
 
 Pushes to `main` trigger [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml), which:
 1. Installs dependencies (`npm ci`), runs `npm run build`, and runs `npm test` (`NODE_ENV=test`).
-2. Packages `deploy.zip` (excluding `node_modules/`, `.git/`, `.env`, `logs/`, `assets/`).
-3. Uploads to GoDaddy Preview via `godaddy/cli/action@action-v1` (`gddy hosting source upload`) and promotes to Production (`gddy hosting deployment publish`).
+2. Pulls the latest `main` commit into GoDaddy Preview via `godaddy/cli/action@action-v1` (`gddy hosting source github`) and promotes to Production (`gddy hosting deployment publish`).
 
 Required GitHub Secrets: `GODADDY_TOKEN`, `GODADDY_APP_ID`.
 
