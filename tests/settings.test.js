@@ -38,5 +38,46 @@ describe('Settings API Routes', () => {
       expect(res.body).toHaveProperty('agencyName', 'KRAFT YOUR TRIP');
       expect(res.body).toHaveProperty('defaultMarkup', 15);
     });
+
+    it('defaults ctaSection fields to empty strings with showContent true and preserves explicit empty/hidden values', async () => {
+      query.mockResolvedValue({ rows: [] });
+      const defaultRes = await request(app).get('/api/settings');
+      expect(defaultRes.status).toBe(200);
+      expect(defaultRes.body.ctaSection).toEqual({
+        bgImage: '',
+        badgeText: '',
+        heading: '',
+        description: '',
+        buttonText: '',
+        showContent: true,
+      });
+
+      query.mockResolvedValue({
+        rows: [
+          {
+            value: {
+              ctaSection: {
+                bgImage: '/cta.jpg',
+                badgeText: '',
+                heading: 'Saved Heading',
+                description: '',
+                buttonText: '',
+                showContent: false,
+              },
+            },
+          },
+        ],
+      });
+      const customRes = await request(app).get('/api/settings');
+      expect(customRes.status).toBe(200);
+      expect(customRes.body.ctaSection).toEqual({
+        bgImage: '/cta.jpg',
+        badgeText: '',
+        heading: 'Saved Heading',
+        description: '',
+        buttonText: '',
+        showContent: false,
+      });
+    });
   });
 });

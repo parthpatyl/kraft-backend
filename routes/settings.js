@@ -75,10 +75,11 @@ router.get('/', async (req, res, next) => {
       },
       ctaSection: {
         bgImage: '',
-        badgeText: 'Your Next Chapter',
-        heading: 'Ready to start planning your escape?',
-        description: 'Get in touch with our expert luxury travel specialists. We will customize every detail of your itinerary to build your perfect journey.',
-        buttonText: 'Request custom quote'
+        badgeText: '',
+        heading: '',
+        description: '',
+        buttonText: '',
+        showContent: true
       },
       aboutSection: {
         banner: {
