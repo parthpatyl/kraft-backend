@@ -15,8 +15,8 @@ const normalPkg = {
   category: 'standard',
   slots: { booked: 0, total: 25 },
   trend: 'Best Seller',
-  heroImage: 'https://images.unsplash.com/photo-1530122037265-a5f1f91d3b99?q=80&w=1200',
-  cardImage: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?q=80&w=600',
+  heroImage: '',
+  cardImage: '',
   description: 'Experience the majestic beauty of the Swiss Alps, from Zurich to the snow-capped peaks of Jungfraujoch and the scenic Glacier Express through Zermatt.',
   highlights: [
     'Scenic journey on the Glacier Express panorama train',
