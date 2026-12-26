@@ -46,7 +46,7 @@ jobs:
             --branch "${{ github.ref_name }}" \
             --json)
           echo "$import_json"
-          import_id=$(echo "$import_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(d.id || '');")
+          import_id=$(echo "$import_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0, 'utf8')); const d = r.data || r; console.log(d.importId || d.id || '');")
           if [ -z "$import_id" ]; then
             echo "Failed to read import ID" >&2
             exit 1
@@ -61,7 +61,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do
             status_json=$(gddy hosting source status --app-id "$GODADDY_APP_ID" --import-id "$IMPORT_ID" --json)
-            status=$(echo "$status_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log((d.status || '').toUpperCase());")
+            status=$(echo "$status_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0, 'utf8')); const d = r.data || r; console.log((d.status || '').toUpperCase());")
             echo "Upload status ($i/60): $status"
             if [ "$status" = "COMPLETED" ]; then
               exit 0
@@ -83,7 +83,7 @@ jobs:
         run: |
           deploy_json=$(gddy hosting deployment publish --app-id "$GODADDY_APP_ID" --json)
           echo "$deploy_json"
-          deploy_id=$(echo "$deploy_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log(d.deploymentId || d.id || '');")
+          deploy_id=$(echo "$deploy_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0, 'utf8')); const d = r.data || r; console.log(d.deploymentId || d.id || '');")
           if [ -z "$deploy_id" ]; then
             echo "Failed to read deployment ID" >&2
             exit 1
@@ -98,7 +98,7 @@ jobs:
         run: |
           for i in $(seq 1 60); do
             deploy_json=$(gddy hosting deployment get --app-id "$GODADDY_APP_ID" --deployment-id "$DEPLOYMENT_ID" --json)
-            status=$(echo "$deploy_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0, 'utf8')); console.log((d.status || '').toUpperCase());")
+            status=$(echo "$deploy_json" | node -e "const r = JSON.parse(require('fs').readFileSync(0, 'utf8')); const d = r.data || r; console.log((d.status || '').toUpperCase());")
             echo "Deployment status ($i/60): $status"
             if [ "$status" = "COMPLETED" ]; then
               exit 0
