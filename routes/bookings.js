@@ -993,7 +993,7 @@ router.delete('/:id', requirePermission('write:bookings'), async (req, res, next
 
 // PUBLIC POST booking/inquiry (from Customer Site)
 router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
-  let { name, email, phone, packageId, startDate, endDate, guests, adults, children, childAges, groupMembers, notes, departureId } = req.body;
+  let { name, email, phone, packageId, startDate, endDate, guests, adults, children, childAges, groupMembers, departureId } = req.body;
 
   const leadSource = req.body.leadSource || req.body.lead_source || null;
   const referralName = req.body.referralName || req.body.referral_name || null;
@@ -1319,7 +1319,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       numericAmount, taxAmount, netAmount,
       discountType, discountValue,
       startDate || null, 'Pending', 'Unassigned',
-      guestCount, JSON.stringify(members), notes || '',
+      guestCount, JSON.stringify(members), '',
       startDate || null, endDate || null,
       JSON.stringify({ quoteSent: true, depositPaid: false, flightsConfirmed: false, finalPayment: false }),
       finalLeadSource,
@@ -1369,7 +1369,6 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
             { label: 'Phone', value: `<a href="tel:${escapeHtml(cleanPhone)}" style="color: #1c1917; text-decoration: none;">${escapeHtml(cleanPhone)}</a>`, mono: true, rawHtml: true },
             { label: 'Guests / Date', value: `${guestCount} Guests (${resolvedAdults} Adults, ${resolvedChildren} Children) &bull; ${startDate || 'Flexible'}` },
             { label: 'Net Amount', value: `${currencySymbol}${netAmount.toLocaleString(currencyLocale)}` },
-            ...(notes ? [{ label: 'Special Notes', value: notes }] : []),
           ],
           ctaLabel: 'View in Portal',
           ctaUrl: emailConfig.adminUrl || 'http://localhost:5174',
@@ -1399,7 +1398,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
       guests: guestCount,
       adults: resolvedAdults,
       children: resolvedChildren,
-      notes: notes || '',
+      notes: '',
       submittedAt: new Date().toISOString(),
     }).catch((err) => {
       logger.error('Booking inquiry email queue failed', { bookingId, error: err.message });
@@ -1424,7 +1423,7 @@ router.post('/inquiry', publicFormLimiter, async (req, res, next) => {
             : packageNameSelected,
           startDate,
           guestCount,
-          notes || '',
+          '',
           enquiryPreferences,
           finalLeadSource,
           referralName,
