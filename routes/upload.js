@@ -39,6 +39,26 @@ const upload = multer({
   fileFilter,
 });
 
+const videoFileFilter = (req, file, cb) => {
+  const allowedMimeTypes = ['video/mp4', 'video/webm'];
+  const ext = path.extname(file.originalname).toLowerCase();
+  const allowedExtensions = ['.mp4', '.webm'];
+
+  if (allowedMimeTypes.includes(file.mimetype) && allowedExtensions.includes(ext)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Only MP4 and WebM video files are allowed!'), false);
+  }
+};
+
+const videoUpload = multer({
+  storage,
+  limits: {
+    fileSize: 50 * 1024 * 1024, // 50 MB
+  },
+  fileFilter: videoFileFilter,
+});
+
 export function getImageKitConfig() {
   const publicKey = process.env.IMAGEKIT_PUBLIC_KEY?.trim();
   const privateKey = process.env.IMAGEKIT_PRIVATE_KEY?.trim();
@@ -61,66 +81,85 @@ export function sanitizeFolder(rawFolder) {
   return cleaned || 'uploads';
 }
 
-router.post('/', (req, res) => {
-  const config = getImageKitConfig();
-  if (!config) {
-    return res.status(503).json({
-      error: 'ImageKit is not configured. Set IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT.',
-    });
-  }
+async function uploadBufferToImageKit(req, file, config, defaultExt) {
+  const client = new ImageKit({ privateKey: config.privateKey });
+  const cleanBase = path.basename(file.originalname, path.extname(file.originalname))
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .slice(0, 48) || 'media';
+  const ext = path.extname(file.originalname).toLowerCase() || defaultExt;
+  const uniqueName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${cleanBase}${ext}`;
+  const subFolder = sanitizeFolder(req.query?.folder || req.body?.folder);
+  const folder = `/kraft-your-trip/${subFolder}`;
 
-  upload.single('image')(req, res, async function (err) {
-    if (err instanceof multer.MulterError) {
-      if (err.code === 'LIMIT_FILE_SIZE') {
-        return res.status(400).json({ error: 'File size exceeds the 5MB limit!' });
-      }
-      return res.status(400).json({ error: err.message });
-    } else if (err) {
-      return res.status(400).json({ error: err.message });
-    }
-
-    if (!req.file) {
-      return res.status(400).json({ error: 'Please upload an image!' });
-    }
-
-    try {
-      const client = new ImageKit({ privateKey: config.privateKey });
-      const cleanBase = path.basename(req.file.originalname, path.extname(req.file.originalname))
-        .replace(/[^a-zA-Z0-9_-]/g, '-')
-        .slice(0, 48) || 'image';
-      const ext = path.extname(req.file.originalname).toLowerCase() || '.webp';
-      const uniqueName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}-${cleanBase}${ext}`;
-      const subFolder = sanitizeFolder(req.query?.folder || req.body?.folder);
-      const folder = `/kraft-your-trip/${subFolder}`;
-
-      const uploadable = await toFile(req.file.buffer, uniqueName, {
-        type: req.file.mimetype,
-      });
-
-      const result = await client.files.upload({
-        file: uploadable,
-        fileName: uniqueName,
-        folder,
-        useUniqueFileName: true,
-      });
-
-      if (!result?.url) {
-        return res.status(502).json({ error: 'ImageKit upload succeeded without returning a CDN URL' });
-      }
-
-      return res.json({
-        imageUrl: result.url,
-        fullUrl: result.url,
-        fileId: result.fileId,
-        filePath: result.filePath,
-      });
-    } catch (uploadErr) {
-      console.error('[Upload] ImageKit upload failed:', uploadErr.message);
-      return res.status(502).json({
-        error: `ImageKit upload failed: ${uploadErr.message}`,
-      });
-    }
+  const uploadable = await toFile(file.buffer, uniqueName, {
+    type: file.mimetype,
   });
-});
+
+  return client.files.upload({
+    file: uploadable,
+    fileName: uniqueName,
+    folder,
+    useUniqueFileName: true,
+  });
+}
+
+function handleMediaUpload(multerMiddleware, { maxLabel, emptyError, defaultExt, includeVideoUrl = false }) {
+  return (req, res) => {
+    const config = getImageKitConfig();
+    if (!config) {
+      return res.status(503).json({
+        error: 'ImageKit is not configured. Set IMAGEKIT_PUBLIC_KEY, IMAGEKIT_PRIVATE_KEY, and IMAGEKIT_URL_ENDPOINT.',
+      });
+    }
+
+    multerMiddleware(req, res, async function (err) {
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({ error: `File size exceeds the ${maxLabel} limit!` });
+        }
+        return res.status(400).json({ error: err.message });
+      } else if (err) {
+        return res.status(400).json({ error: err.message });
+      }
+
+      if (!req.file) {
+        return res.status(400).json({ error: emptyError });
+      }
+
+      try {
+        const result = await uploadBufferToImageKit(req, req.file, config, defaultExt);
+        if (!result?.url) {
+          return res.status(502).json({ error: 'ImageKit upload succeeded without returning a CDN URL' });
+        }
+
+        return res.json({
+          imageUrl: result.url,
+          ...(includeVideoUrl ? { videoUrl: result.url } : {}),
+          fullUrl: result.url,
+          fileId: result.fileId,
+          filePath: result.filePath,
+        });
+      } catch (uploadErr) {
+        console.error('[Upload] ImageKit upload failed:', uploadErr.message);
+        return res.status(502).json({
+          error: `ImageKit upload failed: ${uploadErr.message}`,
+        });
+      }
+    });
+  };
+}
+
+router.post('/', handleMediaUpload(upload.single('image'), {
+  maxLabel: '5MB',
+  emptyError: 'Please upload an image!',
+  defaultExt: '.webp',
+}));
+
+router.post('/video', handleMediaUpload(videoUpload.single('video'), {
+  maxLabel: '50MB',
+  emptyError: 'Please upload a video!',
+  defaultExt: '.mp4',
+  includeVideoUrl: true,
+}));
 
 export default router;

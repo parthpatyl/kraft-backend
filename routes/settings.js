@@ -61,6 +61,9 @@ router.get('/', async (req, res, next) => {
       },
       specialOffers: DEFAULT_PROMO_BANNERS,
       heroSection: {
+        mediaType: 'image',
+        videoUrl: '',
+        videoPoster: '',
         bgImage: '',
         titleMain: 'Kraft your perfect',
         titleItalic: 'journey.',
