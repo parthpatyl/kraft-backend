@@ -8,6 +8,56 @@ import { parsePagination, buildPaginatedResponse } from '../src/utils/pagination
 
 const router = Router();
 
+function sanitizeReviewVideos(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((v) => v && typeof v === 'object' && typeof v.videoUrl === 'string' && v.videoUrl.trim())
+    .map((v, idx) => ({
+      id: typeof v.id === 'string' && v.id.trim() ? v.id.trim() : `rv-${Date.now()}-${idx}`,
+      videoUrl: v.videoUrl.trim(),
+      posterUrl: typeof v.posterUrl === 'string' ? v.posterUrl.trim() : '',
+      guestName: typeof v.guestName === 'string' ? v.guestName.trim().slice(0, 120) : '',
+      caption: typeof v.caption === 'string' ? v.caption.trim().slice(0, 180) : '',
+    }));
+}
+
+// GET 9:16 review videos (public)
+router.get('/videos', async (req, res, next) => {
+  try {
+    const cached = appCache.get('testimonials:videos');
+    if (cached !== undefined) {
+      return res.json(cached);
+    }
+    const result = await query("SELECT value FROM settings WHERE key = 'review_videos'");
+    const videos = sanitizeReviewVideos(result.rows[0]?.value);
+    const payload = { videos };
+    appCache.set('testimonials:videos', payload, 120_000);
+    return res.json(payload);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT 9:16 review videos (admin/staff with write:testimonials)
+router.put('/videos', requirePermission('write:testimonials'), async (req, res, next) => {
+  try {
+    if (!Array.isArray(req.body?.videos)) {
+      return res.status(400).json({ error: 'videos must be an array' });
+    }
+    const videos = sanitizeReviewVideos(req.body.videos);
+    await query(
+      `INSERT INTO settings (key, value)
+       VALUES ('review_videos', $1)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify(videos)]
+    );
+    appCache.invalidate('testimonials:videos');
+    return res.json({ videos });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET all testimonials
 router.get('/', async (req, res, next) => {
   try {
