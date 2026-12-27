@@ -90,6 +90,7 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
     itinerary: row.itinerary ?? [],
     bestMonth: row.best_month ?? '',
     ctaBadge: row.cta_badge ?? '',
+    year: row.year ?? '',
     isBespoke: row.is_bespoke ?? false,
     isPublished: row.is_published !== false,
     weatherCity: row.weather_city ?? '',
@@ -311,7 +312,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       days,
       nights,
       categoryIds,
-      cities
+      cities,
+      year
     } = req.body;
 
     const err = validatePrice(basePrice, 'basePrice')
@@ -328,8 +330,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     const slots_total = slots?.total || 10;
 
     const queryText = `
-      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, country, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights, cities)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $32, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $33)
+      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, country, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights, cities, year)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $32, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $33, $34)
       RETURNING *
     `;
 
@@ -366,7 +368,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       days != null ? Number(days) : null,
       nights != null ? Number(nights) : null,
       country ? String(country).trim() : null,
-      normalizeCities(cities)
+      normalizeCities(cities),
+      typeof year === 'string' && year.trim() ? year.trim().slice(0, 20) : (typeof year === 'number' ? String(year).slice(0, 20) : null)
     ]);
 
     // Sync categories in a single batch query (avoids N+1)
@@ -425,7 +428,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       days,
       nights,
       categoryIds,
-      cities
+      cities,
+      year
     } = req.body;
 
     const err = validatePrice(basePrice, 'basePrice')
@@ -535,7 +539,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
         is_published = $27,
         days = $28,
         nights = $29,
-        cities = $33
+        cities = $33,
+        year = $34
       WHERE id = $30
       RETURNING *
     `;
@@ -573,7 +578,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       id,
       req.body.state !== undefined ? (req.body.state ? String(req.body.state).trim() : null) : (current.state ?? null),
       req.body.country !== undefined ? (req.body.country ? String(req.body.country).trim() : null) : (current.country ?? null),
-      req.body.cities !== undefined ? normalizeCities(req.body.cities) : (current.cities ?? [])
+      req.body.cities !== undefined ? normalizeCities(req.body.cities) : (current.cities ?? []),
+      req.body.year !== undefined ? (typeof req.body.year === 'string' && req.body.year.trim() ? req.body.year.trim().slice(0, 20) : (typeof req.body.year === 'number' ? String(req.body.year).slice(0, 20) : null)) : (current.year ?? null)
     ]);
 
     // Sync categories in a single batch query (avoids N+1)

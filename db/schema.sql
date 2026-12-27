@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS packages (
     days INTEGER,
     nights INTEGER,
     cities TEXT[] DEFAULT '{}',
+    year VARCHAR(20),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

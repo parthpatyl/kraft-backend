@@ -201,7 +201,40 @@ describe('Packages API Routes', () => {
       expect(res.status).toBe(201);
       expect(res.body.cities).toEqual(['Paris', 'Nice']);
       const insertCall = query.mock.calls[1];
-      expect(insertCall[1][insertCall[1].length - 1]).toEqual(['Paris', 'Nice']);
+      expect(insertCall[1][insertCall[1].length - 2]).toEqual(['Paris', 'Nice']);
+    });
+
+    it('maps year badge on GET and trims year on POST /api/packages', async () => {
+      query.mockResolvedValueOnce({
+        rows: [{ ...sampleRow, id: 'pkg-year', year: '2026-27' }]
+      });
+      query.mockResolvedValueOnce({ rows: [] });
+
+      const getRes = await request(app).get('/api/packages');
+      expect(getRes.status).toBe(200);
+      expect(getRes.body[0].year).toBe('2026-27');
+
+      const token = jwt.sign({ id: 1, role: 'admin' }, process.env.JWT_SECRET);
+      query.mockResolvedValueOnce({ rows: [] });
+      query.mockResolvedValueOnce({
+        rows: [{ ...sampleRow, id: 'pkg-year-new', year: '2027' }]
+      });
+
+      const postRes = await request(app)
+        .post('/api/packages')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'Japan Spring',
+          duration: '7 Days',
+          basePrice: 80000,
+          region: 'Asia',
+          year: ' 2027 '
+        });
+
+      expect(postRes.status).toBe(201);
+      expect(postRes.body.year).toBe('2027');
+      const insertCall = query.mock.calls[3];
+      expect(insertCall[1][insertCall[1].length - 1]).toBe('2027');
     });
   });
 });
