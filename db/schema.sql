@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS packages (
     name VARCHAR(255) NOT NULL,
     duration VARCHAR(50) NOT NULL,
     base_price NUMERIC NOT NULL,
+    compare_at_price NUMERIC(12,2),
     cost_price NUMERIC(12,2),
     tax_rate NUMERIC(4,1) DEFAULT 5,
     tax_inclusive BOOLEAN DEFAULT TRUE,

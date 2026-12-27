@@ -63,6 +63,7 @@ function convertToInrAndUsd(rawPrice, currency, { inrToUsdRate = 0, eurToInrRate
 
 function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsdRate = 0, eurToInrRate = 0 } = {}) {
   const rawPrice = Number(row.base_price);
+  const compareAtPrice = row.compare_at_price !== null && row.compare_at_price !== undefined ? Number(row.compare_at_price) : null;
   const costPrice = row.cost_price ? Number(row.cost_price) : null;
   const taxRate = row.tax_rate !== null && row.tax_rate !== undefined ? Number(row.tax_rate) : null;
   const currency = normalizeCurrency(row.currency);
@@ -91,6 +92,7 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
     bestMonth: row.best_month ?? '',
     ctaBadge: row.cta_badge ?? '',
     year: row.year ?? '',
+    compareAtPrice,
     isBespoke: row.is_bespoke ?? false,
     isPublished: row.is_published !== false,
     weatherCity: row.weather_city ?? '',
@@ -284,6 +286,7 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       name,
       duration,
       basePrice,
+      compareAtPrice,
       costPrice,
       taxRate,
       taxInclusive,
@@ -317,6 +320,7 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     } = req.body;
 
     const err = validatePrice(basePrice, 'basePrice')
+      || validatePrice(compareAtPrice, 'compareAtPrice')
       || validatePrice(costPrice, 'costPrice')
       || validatePrice(taxRate, 'taxRate');
     if (err) return res.status(400).json({ error: err.message });
@@ -330,8 +334,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     const slots_total = slots?.total || 10;
 
     const queryText = `
-      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, country, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights, cities, year)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $32, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $33, $34)
+      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, country, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights, cities, year, compare_at_price)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $32, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $33, $34, $35)
       RETURNING *
     `;
 
@@ -369,7 +373,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       nights != null ? Number(nights) : null,
       country ? String(country).trim() : null,
       normalizeCities(cities),
-      typeof year === 'string' && year.trim() ? year.trim().slice(0, 20) : (typeof year === 'number' ? String(year).slice(0, 20) : null)
+      typeof year === 'string' && year.trim() ? year.trim().slice(0, 20) : (typeof year === 'number' ? String(year).slice(0, 20) : null),
+      compareAtPrice != null && compareAtPrice > 0 ? compareAtPrice : null
     ]);
 
     // Sync categories in a single batch query (avoids N+1)
@@ -400,6 +405,7 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       name,
       duration,
       basePrice,
+      compareAtPrice,
       costPrice,
       taxRate,
       taxInclusive,
@@ -433,6 +439,7 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
     } = req.body;
 
     const err = validatePrice(basePrice, 'basePrice')
+      || validatePrice(compareAtPrice, 'compareAtPrice')
       || validatePrice(costPrice, 'costPrice')
       || validatePrice(taxRate, 'taxRate');
     if (err) return res.status(400).json({ error: err.message });
@@ -446,7 +453,7 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
 
     // Pricing change detection — operations changes need approval
     // Skip null values (unpopulated form fields sent as null by frontend)
-    const PRICING_FIELDS = ['basePrice', 'costPrice', 'taxRate'];
+    const PRICING_FIELDS = ['basePrice', 'compareAtPrice', 'costPrice', 'taxRate'];
     const dbCol = (f) => f === 'basePrice' ? 'base_price' : f === 'costPrice' ? 'cost_price' : 'tax_rate';
     const hasPricingChange = PRICING_FIELDS.some(f =>
       req.body[f] !== undefined && req.body[f] !== null
@@ -540,7 +547,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
         days = $28,
         nights = $29,
         cities = $33,
-        year = $34
+        year = $34,
+        compare_at_price = $35
       WHERE id = $30
       RETURNING *
     `;
@@ -579,7 +587,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       req.body.state !== undefined ? (req.body.state ? String(req.body.state).trim() : null) : (current.state ?? null),
       req.body.country !== undefined ? (req.body.country ? String(req.body.country).trim() : null) : (current.country ?? null),
       req.body.cities !== undefined ? normalizeCities(req.body.cities) : (current.cities ?? []),
-      req.body.year !== undefined ? (typeof req.body.year === 'string' && req.body.year.trim() ? req.body.year.trim().slice(0, 20) : (typeof req.body.year === 'number' ? String(req.body.year).slice(0, 20) : null)) : (current.year ?? null)
+      req.body.year !== undefined ? (typeof req.body.year === 'string' && req.body.year.trim() ? req.body.year.trim().slice(0, 20) : (typeof req.body.year === 'number' ? String(req.body.year).slice(0, 20) : null)) : (current.year ?? null),
+      req.body.compareAtPrice !== undefined ? (req.body.compareAtPrice != null && req.body.compareAtPrice > 0 ? req.body.compareAtPrice : null) : (current.compare_at_price ?? null)
     ]);
 
     // Sync categories in a single batch query (avoids N+1)

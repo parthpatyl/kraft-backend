@@ -815,6 +815,9 @@ export const migrationsReady = (async () => {
   await migrate('packages: year column for season/edition year badge', () =>
     pool.query(`ALTER TABLE packages ADD COLUMN IF NOT EXISTS year VARCHAR(20)`)
   );
+  await migrate('packages: compare_at_price column for strikethrough pricing', () =>
+    pool.query(`ALTER TABLE packages ADD COLUMN IF NOT EXISTS compare_at_price NUMERIC(12,2)`)
+  );
   await migrate('reconcile slots_booked from Confirmed bookings only', async () => {
     await pool.query(`
       UPDATE packages p
