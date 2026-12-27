@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS packages (
     is_published BOOLEAN NOT NULL DEFAULT TRUE,
     days INTEGER,
     nights INTEGER,
+    cities TEXT[] DEFAULT '{}',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

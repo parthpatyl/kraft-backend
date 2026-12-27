@@ -30,6 +30,22 @@ function normalizeCurrency(val) {
   return SUPPORTED_CURRENCIES.has(upper) ? upper : 'INR';
 }
 
+function normalizeCities(val) {
+  if (!Array.isArray(val)) return [];
+  const seen = new Set();
+  const result = [];
+  for (const item of val) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(trimmed);
+  }
+  return result;
+}
+
 function convertToInrAndUsd(rawPrice, currency, { inrToUsdRate = 0, eurToInrRate = 0 } = {}) {
   const round2 = (n) => Math.round(n * 100) / 100;
   if (currency === 'USD') {
@@ -61,6 +77,7 @@ function mapPackageToFrontend(row, { admin = false, financials = false, inrToUsd
     region: row.region,
     state: row.state ?? '',
     country: row.country ?? '',
+    cities: Array.isArray(row.cities) ? row.cities : [],
     slots: { booked: row.slots_booked, total: row.slots_total },
     trend: row.trend,
     inclusionsSelection: row.inclusions_selection,
@@ -293,7 +310,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       isPublished,
       days,
       nights,
-      categoryIds
+      categoryIds,
+      cities
     } = req.body;
 
     const err = validatePrice(basePrice, 'basePrice')
@@ -310,8 +328,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
     const slots_total = slots?.total || 10;
 
     const queryText = `
-      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, country, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $32, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31)
+      INSERT INTO packages (id, name, duration, base_price, cost_price, tax_rate, tax_inclusive, region, state, country, category, slots_booked, slots_total, trend, inclusions_selection, hero_image, card_image, description, highlights, inclusions, exclusions, itinerary, best_month, cta_badge, is_bespoke, weather_city, terms_and_conditions, currency, special_notes, is_published, days, nights, cities)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $32, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $33)
       RETURNING *
     `;
 
@@ -347,7 +365,8 @@ router.post('/', requirePermission('create:packages'), async (req, res, next) =>
       isPublished !== undefined ? Boolean(isPublished) : true,
       days != null ? Number(days) : null,
       nights != null ? Number(nights) : null,
-      country ? String(country).trim() : null
+      country ? String(country).trim() : null,
+      normalizeCities(cities)
     ]);
 
     // Sync categories in a single batch query (avoids N+1)
@@ -405,7 +424,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       isPublished,
       days,
       nights,
-      categoryIds
+      categoryIds,
+      cities
     } = req.body;
 
     const err = validatePrice(basePrice, 'basePrice')
@@ -514,7 +534,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
         special_notes = $26,
         is_published = $27,
         days = $28,
-        nights = $29
+        nights = $29,
+        cities = $33
       WHERE id = $30
       RETURNING *
     `;
@@ -551,7 +572,8 @@ router.put('/:id', requirePermission('write:packages'), async (req, res, next) =
       nights !== undefined ? (nights != null ? Number(nights) : null) : current.nights,
       id,
       req.body.state !== undefined ? (req.body.state ? String(req.body.state).trim() : null) : (current.state ?? null),
-      req.body.country !== undefined ? (req.body.country ? String(req.body.country).trim() : null) : (current.country ?? null)
+      req.body.country !== undefined ? (req.body.country ? String(req.body.country).trim() : null) : (current.country ?? null),
+      req.body.cities !== undefined ? normalizeCities(req.body.cities) : (current.cities ?? [])
     ]);
 
     // Sync categories in a single batch query (avoids N+1)

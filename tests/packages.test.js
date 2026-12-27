@@ -162,4 +162,46 @@ describe('Packages API Routes', () => {
       expect(res.body).toHaveProperty('currency', 'EUR');
     });
   });
+
+  describe('Package Cities Field', () => {
+    it('maps cities array on GET /api/packages and defaults to empty array when null', async () => {
+      query.mockResolvedValueOnce({
+        rows: [
+          { ...sampleRow, id: 'pkg-with-cities', cities: ['Srinagar', 'Gulmarg'] },
+          { ...sampleRow, id: 'pkg-no-cities', cities: null }
+        ]
+      });
+      query.mockResolvedValueOnce({ rows: [] });
+
+      const res = await request(app).get('/api/packages');
+      expect(res.status).toBe(200);
+      expect(res.body[0].cities).toEqual(['Srinagar', 'Gulmarg']);
+      expect(res.body[1].cities).toEqual([]);
+    });
+
+    it('normalizes and deduplicates cities on POST /api/packages', async () => {
+      const token = jwt.sign({ id: 1, role: 'admin' }, process.env.JWT_SECRET);
+      query.mockResolvedValueOnce({ rows: [] }); // settings query
+      query.mockResolvedValueOnce({
+        rows: [{ ...sampleRow, id: 'pkg-new', cities: ['Paris', 'Nice'] }]
+      });
+
+      const res = await request(app)
+        .post('/api/packages')
+        .set('Authorization', `Bearer ${token}`)
+        .send({
+          name: 'France Escape',
+          duration: '5 Days',
+          basePrice: 50000,
+          region: 'Europe',
+          country: 'France',
+          cities: ['  Paris ', 'paris', '', 'Nice', 123]
+        });
+
+      expect(res.status).toBe(201);
+      expect(res.body.cities).toEqual(['Paris', 'Nice']);
+      const insertCall = query.mock.calls[1];
+      expect(insertCall[1][insertCall[1].length - 1]).toEqual(['Paris', 'Nice']);
+    });
+  });
 });

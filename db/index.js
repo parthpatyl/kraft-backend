@@ -809,6 +809,9 @@ export const migrationsReady = (async () => {
   await migrate('packages: country column for continent country bifurcation', () =>
     pool.query(`ALTER TABLE packages ADD COLUMN IF NOT EXISTS country VARCHAR(100)`)
   );
+  await migrate('packages: cities column for destination city capsules', () =>
+    pool.query(`ALTER TABLE packages ADD COLUMN IF NOT EXISTS cities TEXT[] DEFAULT '{}'`)
+  );
   await migrate('reconcile slots_booked from Confirmed bookings only', async () => {
     await pool.query(`
       UPDATE packages p
