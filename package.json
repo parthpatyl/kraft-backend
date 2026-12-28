@@ -11,6 +11,7 @@
     "db:backup": "node scripts/dbBackup.js",
     "db:restore": "node scripts/dbRestore.js",
     "migrate": "node db/migrate.js",
+    "migrate:unsplash": "node scripts/migrate-unsplash-images.js",
     "backfill": "node db/backfill_corporate_leads.js",
     "test-email": "node scripts/testEmail.js",
     "test": "vitest run"
