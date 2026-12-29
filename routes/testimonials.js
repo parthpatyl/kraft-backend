@@ -51,7 +51,7 @@ router.put('/videos', requirePermission('write:testimonials'), async (req, res, 
        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
       [JSON.stringify(videos)]
     );
-    appCache.invalidate('testimonials:videos');
+    appCache.del('testimonials:videos');
     return res.json({ videos });
   } catch (err) {
     next(err);
