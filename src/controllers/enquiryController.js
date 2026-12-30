@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import logger from '../utils/logger.js';
 import { processEnquiryEmails } from '../services/emailQueue.js';
 import { generateShortRef, formatDisplayRef } from '../utils/shortRef.js';
-import { query } from '../../db/index.js';
+import { query, getClient } from '../../db/index.js';
 import jwt from 'jsonwebtoken';
 import { resolveLegacyGuestCounts } from '../utils/validation.js';
 
@@ -359,6 +359,295 @@ export async function updateEnquiryStatus(req, res) {
       stack: err.stack,
     });
     return res.status(500).json({ status: 'error', message: 'Failed to update enquiry status.' });
+  }
+}
+
+export async function updateEnquiry(req, res) {
+  const { id } = req.params;
+  if (!id || !/^(ENQ|BK)-[A-Za-z0-9_-]{3,80}$/.test(id)) {
+    return res.status(400).json({
+      status: 'error',
+      message: 'Invalid enquiry reference ID',
+    });
+  }
+
+  const updates = req.validatedBody || req.body || {};
+
+  try {
+    let existingRes = await query('SELECT * FROM enquiries WHERE id = $1 OR short_ref = $1', [id]);
+    let existing = existingRes.rows[0] || null;
+    let isBackfilledFromBooking = false;
+
+    if (!existing && id.startsWith('BK-')) {
+      const bookingRes = await query(
+        `SELECT b.*, c.email AS client_email, c.phone AS client_phone
+         FROM bookings b
+         LEFT JOIN clients c ON c.id = b.client_id
+         WHERE b.id = $1 OR b.short_ref = $1`,
+        [id]
+      );
+      if (bookingRes.rows.length > 0) {
+        const b = bookingRes.rows[0];
+        const counts = resolveLegacyGuestCounts(b);
+        existing = {
+          id: b.id,
+          short_ref: b.short_ref,
+          name: b.client_name || '',
+          email: b.client_email || '',
+          phone: b.client_phone || '',
+          destination: b.package_name || '',
+          travel_date: b.start_date || b.departure_date || null,
+          guests: b.guests || counts.adults + counts.children,
+          adults: counts.adults,
+          children: counts.children,
+          notes: b.notes || '',
+          preferences: Array.isArray(b.child_ages) && b.child_ages.length > 0 ? { childAges: b.child_ages } : null,
+          status: 'logged',
+          lead_source: b.lead_source || null,
+          referral_name: b.referral_name || null,
+          submitted_at: b.created_at || new Date().toISOString(),
+        };
+        isBackfilledFromBooking = true;
+      }
+    }
+
+    if (!existing) {
+      return res.status(404).json({ status: 'error', message: 'Enquiry not found' });
+    }
+
+    const existingCounts = resolveLegacyGuestCounts(existing);
+    const hasAdults = updates.adults !== undefined;
+    const hasChildren = updates.children !== undefined;
+    const hasGuests = updates.guests !== undefined;
+
+    let adults = existingCounts.adults;
+    let children = existingCounts.children;
+    let guests = existing.guests ?? (adults + children);
+
+    if (hasAdults || hasChildren) {
+      adults = hasAdults ? Number(updates.adults) : existingCounts.adults;
+      children = hasChildren ? Number(updates.children) : existingCounts.children;
+      guests = adults + children;
+    } else if (hasGuests) {
+      guests = Number(updates.guests);
+      adults = guests;
+      children = 0;
+    }
+
+    if (guests < 1 || guests > 50) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Validation failed',
+        errors: [{ field: 'guests', message: 'Total guests (adults + children) must be between 1 and 50' }],
+      });
+    }
+
+    const nextStatus = updates.status !== undefined ? updates.status : (existing.status || 'logged');
+    if (!VALID_STATUSES.includes(nextStatus)) {
+      return res.status(400).json({
+        status: 'error',
+        message: `Invalid status. Must be one of: ${VALID_STATUSES.join(', ')}`,
+      });
+    }
+
+    const nextName = updates.name !== undefined ? updates.name : existing.name;
+    const nextEmail = updates.email !== undefined ? updates.email : existing.email;
+    const nextPhone = updates.phone !== undefined ? updates.phone : existing.phone;
+    const nextDestination = updates.destination !== undefined ? updates.destination : existing.destination;
+    const hasTravelDate = Object.prototype.hasOwnProperty.call(updates, 'travelDate');
+    const nextTravelDate = hasTravelDate
+      ? (updates.travelDate ? new Date(updates.travelDate).toISOString().split('T')[0] : null)
+      : (existing.travel_date ? new Date(existing.travel_date).toISOString().split('T')[0] : null);
+    const nextNotes = updates.notes !== undefined ? (updates.notes ?? '') : (existing.notes ?? '');
+    const nextLeadSource = updates.leadSource !== undefined
+      ? (updates.leadSource || null)
+      : (existing.lead_source || null);
+    const nextReferralName = updates.referralName !== undefined
+      ? (updates.referralName || null)
+      : (existing.referral_name || null);
+
+    let nextPreferences = existing.preferences ? { ...existing.preferences } : null;
+    if (updates.preferences !== undefined) {
+      nextPreferences = updates.preferences === null
+        ? null
+        : { ...(existing.preferences || {}), ...updates.preferences };
+    }
+
+    if (updates.childAges !== undefined) {
+      const normalizedChildAges = children > 0 ? updates.childAges.slice(0, children).map(Number) : [];
+      nextPreferences = { ...(nextPreferences || {}), childAges: normalizedChildAges };
+    } else if (hasChildren && children === 0 && nextPreferences && Array.isArray(nextPreferences.childAges)) {
+      nextPreferences = { ...nextPreferences, childAges: [] };
+    }
+
+    if (updates.leadSource !== undefined && nextPreferences) {
+      nextPreferences.leadSource = nextLeadSource;
+    }
+    if (updates.referralName !== undefined && nextPreferences) {
+      nextPreferences.referralName = nextReferralName;
+    }
+
+    const resolvedChildAges = Array.isArray(nextPreferences?.childAges) ? nextPreferences.childAges : [];
+
+    const dbClient = await getClient();
+    let updatedRow;
+    let began = false;
+    try {
+      await dbClient.query('BEGIN');
+      began = true;
+
+      if (isBackfilledFromBooking) {
+        const insertRes = await dbClient.query(
+          `INSERT INTO enquiries (id, short_ref, name, email, phone, destination, travel_date, guests, adults, children, notes, preferences, status, lead_source, referral_name, submitted_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+           ON CONFLICT (id) DO UPDATE SET
+             name = EXCLUDED.name,
+             email = EXCLUDED.email,
+             phone = EXCLUDED.phone,
+             destination = EXCLUDED.destination,
+             travel_date = EXCLUDED.travel_date,
+             guests = EXCLUDED.guests,
+             adults = EXCLUDED.adults,
+             children = EXCLUDED.children,
+             notes = EXCLUDED.notes,
+             preferences = EXCLUDED.preferences,
+             status = EXCLUDED.status,
+             lead_source = EXCLUDED.lead_source,
+             referral_name = EXCLUDED.referral_name
+           RETURNING *`,
+          [
+            existing.id,
+            existing.short_ref || null,
+            nextName,
+            nextEmail,
+            nextPhone,
+            nextDestination,
+            nextTravelDate,
+            guests,
+            adults,
+            children,
+            nextNotes,
+            nextPreferences ? JSON.stringify(nextPreferences) : null,
+            nextStatus,
+            nextLeadSource,
+            nextReferralName,
+            existing.submitted_at || new Date().toISOString(),
+          ]
+        );
+        updatedRow = insertRes.rows[0];
+      } else {
+        const updateRes = await dbClient.query(
+          `UPDATE enquiries
+           SET name = $1,
+               email = $2,
+               phone = $3,
+               destination = $4,
+               travel_date = $5,
+               guests = $6,
+               adults = $7,
+               children = $8,
+               notes = $9,
+               preferences = $10,
+               status = $11,
+               lead_source = $12,
+               referral_name = $13
+           WHERE id = $14
+           RETURNING *`,
+          [
+            nextName,
+            nextEmail,
+            nextPhone,
+            nextDestination,
+            nextTravelDate,
+            guests,
+            adults,
+            children,
+            nextNotes,
+            nextPreferences ? JSON.stringify(nextPreferences) : null,
+            nextStatus,
+            nextLeadSource,
+            nextReferralName,
+            existing.id,
+          ]
+        );
+        updatedRow = updateRes.rows[0];
+      }
+
+      if (updatedRow.id.startsWith('BK-')) {
+        await dbClient.query(
+          `UPDATE bookings
+           SET client_name = $1,
+               package_name = $2,
+               departure_date = CASE WHEN $3::boolean THEN $4::date ELSE departure_date END,
+               start_date = CASE WHEN $3::boolean THEN $4::date ELSE start_date END,
+               guests = $5,
+               adults = $6,
+               children = $7,
+               child_ages = $8,
+               notes = $9,
+               lead_source = $10,
+               referral_name = $11
+           WHERE id = $12`,
+          [
+            nextName,
+            nextDestination,
+            hasTravelDate,
+            nextTravelDate,
+            guests,
+            adults,
+            children,
+            JSON.stringify(resolvedChildAges),
+            nextNotes,
+            nextLeadSource,
+            nextReferralName,
+            updatedRow.id,
+          ]
+        );
+      }
+
+      await dbClient.query('COMMIT');
+      began = false;
+    } catch (txErr) {
+      if (began) {
+        await dbClient.query('ROLLBACK').catch(() => {});
+      }
+      throw txErr;
+    } finally {
+      dbClient.release();
+    }
+
+    logger.info('Enquiry updated', { enquiryId: updatedRow.id });
+
+    return res.status(200).json({
+      status: 'success',
+      message: 'Enquiry updated successfully',
+      data: {
+        id: updatedRow.id,
+        shortRef: formatDisplayRef(updatedRow.id, updatedRow.short_ref),
+        name: updatedRow.name,
+        email: updatedRow.email,
+        phone: updatedRow.phone,
+        destination: updatedRow.destination,
+        travelDate: updatedRow.travel_date ? new Date(updatedRow.travel_date).toISOString().split('T')[0] : null,
+        guests: updatedRow.guests,
+        adults,
+        children,
+        childAges: resolvedChildAges,
+        notes: updatedRow.notes ?? '',
+        preferences: updatedRow.preferences,
+        status: updatedRow.status || 'logged',
+        leadSource: updatedRow.lead_source || null,
+        referralName: updatedRow.referral_name || null,
+        submittedAt: updatedRow.submitted_at,
+      },
+    });
+  } catch (err) {
+    logger.error('Error updating enquiry', {
+      enquiryId: id,
+      error: err.message,
+      stack: err.stack,
+    });
+    return res.status(500).json({ status: 'error', message: 'Failed to update enquiry.' });
   }
 }
 
